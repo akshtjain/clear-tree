@@ -42,3 +42,11 @@ private func report(_ name: String, _ verdict: Verdict) -> WorktreeReport {
     let sel = Selection(paths: [a, b, URL(fileURLWithPath: "/tmp/wt/unknown")])
     #expect(sel.totalBytes(sizes: [a: 100, b: 50, URL(fileURLWithPath: "/tmp/other"): 999]) == 150)
 }
+
+@Test func reviewIsBulkSelectable() {
+    #expect(isBulkSelectable(report("r", .review)))
+}
+
+@Test func blockedOnEmptySelectionIsEmpty() {
+    #expect(Selection().blocked([report("k", .keep), report("s", .safe)]).isEmpty)
+}

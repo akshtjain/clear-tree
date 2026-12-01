@@ -21,12 +21,14 @@ final class AppModel {
         didSet { defaults.set(useGitHub, forKey: "useGitHub") }
     }
     var roots: [URL] {
-        didSet { defaults.set(roots.map(\.path), forKey: "roots") }
+        didSet { if !rootsFromEnvironment { defaults.set(roots.map(\.path), forKey: "roots") } }
     }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let home: URL
     @ObservationIgnored private let rootsFromEnvironment: Bool
+    @ObservationIgnored private var scanGeneration = 0
+    @ObservationIgnored private var sizeTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard,
          environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -62,17 +64,26 @@ final class AppModel {
     }
 
     func scan() async {
+        scanGeneration += 1
+        let generation = scanGeneration
+        sizeTask?.cancel()
+        sizeTask = nil
         isScanning = true
-        defer { isScanning = false }
         let scanner = Scanner(options: scanOptions())
         let result = await scanner.scan()
+        guard generation == scanGeneration else { return }
         report = result
         sizes = [:]
         let existing = Set(result.reports.map { $0.worktree.path.standardizedFileURL })
         selection.paths = selection.paths.intersection(existing)
         refreshFreeSpace()
-        for await (url, bytes) in scanner.sizes(for: result.reports.map(\.worktree.path)) {
-            sizes[url.standardizedFileURL] = bytes
+        isScanning = false
+        let paths = result.reports.map(\.worktree.path)
+        sizeTask = Task { [weak self] in
+            for await (url, bytes) in scanner.sizes(for: paths) {
+                guard !Task.isCancelled, let self, generation == self.scanGeneration else { return }
+                self.sizes[url.standardizedFileURL] = bytes
+            }
         }
     }
 
