@@ -188,3 +188,39 @@ public struct WorktreeFacts: Sendable, Hashable, Codable {
         self.runningProcess = runningProcess
     }
 }
+
+/// A folder or git entry left behind that no longer matches a live worktree.
+public struct Orphan: Sendable, Hashable, Codable {
+    public enum Kind: String, Sendable, Hashable, Codable {
+        /// A folder in an agent location that git does not list.
+        case unregisteredFolder
+        /// A folder holding nothing but agent bookkeeping files.
+        case emptyShell
+        /// A git entry whose folder is gone.
+        case prunableEntry
+    }
+
+    public let path: URL
+    public let kind: Kind
+    public let agent: Agent
+    public let repo: Repo?
+
+    public init(path: URL, kind: Kind, agent: Agent, repo: Repo?) {
+        self.path = path
+        self.kind = kind
+        self.agent = agent
+        self.repo = repo
+    }
+}
+
+public struct DiscoveryResult: Sendable, Hashable {
+    public var repos: [Repo]
+    public var worktrees: [Worktree]
+    public var orphans: [Orphan]
+
+    public init(repos: [Repo] = [], worktrees: [Worktree] = [], orphans: [Orphan] = []) {
+        self.repos = repos
+        self.worktrees = worktrees
+        self.orphans = orphans
+    }
+}
