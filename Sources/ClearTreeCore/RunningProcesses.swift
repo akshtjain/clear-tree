@@ -13,13 +13,20 @@ public struct ProcessCwd: Sendable, Hashable, Codable {
 }
 
 public enum RunningProcesses {
-    /// Current directories of all processes owned by the current user.
+    /// Current directories of processes owned by the current user only; other users'
+    /// processes are not visible. Empty when lsof is unavailable: safety checks should
+    /// use `cwdsIfAvailable()` so "could not look" is not read as "nothing is running".
     public static func cwds() async -> [ProcessCwd] {
+        await cwdsIfAvailable() ?? []
+    }
+
+    /// nil when lsof cannot be run or times out. Exit status 1 with output is normal
+    /// (some processes cannot be read) and still counts as available.
+    public static func cwdsIfAvailable(lsofPath: String = "/usr/sbin/lsof") async -> [ProcessCwd]? {
         let uid = String(getuid())
-        // lsof exits 1 when some processes cannot be read; the output is still valid.
         guard let r = try? await Shell.run(
-            "lsof", ["-a", "-d", "cwd", "-F", "pcn", "-u", uid], timeout: .seconds(20))
-        else { return [] }
+            lsofPath, ["-a", "-d", "cwd", "-F", "pcn", "-u", uid], timeout: .seconds(20))
+        else { return nil }
         return parse(lsofOutput: r.stdout)
     }
 

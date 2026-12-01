@@ -20,8 +20,18 @@ import Testing
         #expect(RunningProcesses.holder(of: wt, in: [cwd("/a")]) == nil)
     }
 
-    @Test func findsLiveProcessCwd() async throws {
-        guard Shell.resolve("lsof") != nil else { return }
+    @Test func unavailableLsofReturnsNil() async {
+        let r = await RunningProcesses.cwdsIfAvailable(lsofPath: "/nonexistent/lsof")
+        #expect(r == nil)
+    }
+
+    @Test func holdersOfMissingFileIsEmpty() async {
+        let r = await RunningProcesses.holders(ofFile: URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString)"))
+        #expect(r.isEmpty)
+    }
+
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/sbin/lsof")))
+    func findsLiveProcessCwd() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ct-proc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -48,6 +48,11 @@ public struct GhPullRequestLookup: PullRequestLookup {
         guard let data = json.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         else { return nil }
-        return array.compactMap { $0["headRefOid"] as? String }
+        var shas: [String] = []
+        for element in array {
+            guard let sha = element["headRefOid"] as? String else { return nil }
+            shas.append(sha)
+        }
+        return shas
     }
 }
