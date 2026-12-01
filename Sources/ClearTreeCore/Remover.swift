@@ -165,7 +165,11 @@ public struct Remover: Sendable {
 
     /// True when every reason was in the report with at least the fresh count, and every
     /// fresh file path was listed (a list cut at the cap is compared by count only).
+    /// Overridden commits are the ones shown only while HEAD is still the commit the
+    /// report saw: a reset and a new commit keep the count but not the work.
     static func reportCovers(_ report: WorktreeReport, fresh: CollectedFacts, reasons: [Reason]) -> Bool {
+        let overridesCommits = reasons.contains { if case .unpreservedCommits = $0 { true } else { false } }
+        if overridesCommits && fresh.headSHA != report.worktree.head { return false }
         let seen = report.assessment.reasons
         func covered(_ r: Reason) -> Bool {
             seen.contains { s in

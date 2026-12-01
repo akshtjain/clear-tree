@@ -9,6 +9,8 @@ public struct CollectedFacts: Sendable, Hashable {
     public var precious: [String]
     /// False when `git status` could not be read; the file lists are then empty, not complete.
     public var statusReadable: Bool
+    /// The commit HEAD points at, read live; nil when git could not say.
+    public var headSHA: String?
 }
 
 /// Gathers what the verdict engine judges. When git cannot answer, the value
@@ -74,7 +76,7 @@ public struct FactCollector: Sendable {
             lastActivity: holder != nil ? now : activity, lastFetch: await git.lastFetchDate(),
             runningProcess: holder.map { ProcessRef(name: $0.name, pid: $0.pid) })
         return CollectedFacts(facts: facts, changed: changed, untracked: untracked, precious: precious,
-                              statusReadable: statusReadable)
+                              statusReadable: statusReadable, headSHA: sha)
     }
 
     // MARK: Pieces

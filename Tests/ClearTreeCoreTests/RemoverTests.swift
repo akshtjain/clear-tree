@@ -329,6 +329,21 @@ import Foundation
         #expect(exists(wt))
     }
 
+    @Test func overrideDoesNotCoverAReplacedCommitWithTheSameCount() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feature")
+        try await t.commit(in: wt, file: "first.txt")
+        let r = try await report(t, path: wt, branch: "feature")
+        #expect(r.assessment.reasons.contains(.unpreservedCommits(count: 1)))
+        try await t.git(wt, ["reset", "--hard", "HEAD~1"])
+        try await t.commit(in: wt, file: "second.txt")  // still one commit, a different one
+        await #expect(throws: RemovalError.needsOverride([.unpreservedCommits(count: 1)])) {
+            try await remover(home: try home(t)).remove(r, options: options(override: true))
+        }
+        #expect(exists(wt.appendingPathComponent("second.txt")))
+    }
+
     @Test func overrideDoesNotCoverANewUntrackedFile() async throws {
         let t = try await TestRepo.make()
         defer { t.cleanup() }
