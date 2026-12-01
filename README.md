@@ -8,9 +8,9 @@ Clear Tree finds those folders, says in plain words which ones are safe to delet
 
 ## What it does
 
-- Finds worktrees made by Claude Code (`<repo>/.claude/worktrees`), Cursor (`~/.cursor/worktrees`), Codex (`~/.codex/worktrees`) and any other worktree git knows about, grouped by repository.
+- Finds worktrees made by Claude Code (`<repo>/.claude/worktrees`), Cursor (`~/.cursor/worktrees`), Codex (`~/.codex/worktrees`) and any other worktree git knows about, grouped by repository. By default it looks for repositories in `~/dev`, `~/Developer`, `~/code`, `~/projects`, `~/src` and `~/GitHub`; add other folders in Settings or with `--root`.
 - Shows size, last activity and one verdict per worktree (Safe, Review or Keep), with every reason listed, and what would be lost: uncommitted files, files never added to git, commits not on any remote.
-- Deletes with `git worktree remove` and `git worktree prune`, one at a time or "Select all Safe", and reports the space actually freed, measured from the disk.
+- Deletes with `git worktree remove`, one at a time or "Select all Safe", and reports the space actually freed, measured from the disk. `git worktree prune` runs only when you clear a leftover whose folder is already gone.
 - Offers to copy untracked files to `~/ClearTree Rescue/<repo>/<worktree>/` before removing anything.
 - Lists tool caches (uv, npm, pnpm, Homebrew, pip, Xcode DerivedData and others) with what clearing each one costs.
 
@@ -59,9 +59,10 @@ Regenerable output (`node_modules`, `.venv`, `dist`, `build`, `.next`, `target`,
 - Removing a folder by hand leaves stale entries in `.git/worktrees`. Clear Tree uses git, and sends folders git does not know about to the Trash.
 - Caches can be held open by running tools (for example long-running `uvx` servers). Clear Tree names the processes and offers to clear anyway.
 - pnpm hard links and APFS clones mean the freed space can be smaller than the folder size. The reported number is measured from the disk.
-- Desktop, Documents and Downloads are not scanned by default, because macOS asks for permission to read them. If you add them, grant access in Privacy & Security.
+- Desktop, Documents, Downloads, Pictures, Movies, Music and Library are not scanned by default, and a scan never walks into them from a parent folder, because macOS asks for permission to read most of them. To scan one, add that folder itself and grant access in Privacy & Security.
+- Limits: a tool that uses a worktree without opening a shell or process inside it (for example an editor indexing it from elsewhere) is not detected as running; only the current user's processes are seen; items moved to the Trash free space only after you empty the Trash.
 - The app is not sandboxed and is not on the App Store, because it has to run `git` and read your home folder.
-- Submodules are checked too: a dirty submodule makes the worktree Keep.
+- Submodules are checked too: a dirty submodule makes the worktree Keep, whatever its `ignore` setting. A worktree with submodules checked out is never removed; Clear Tree leaves it for you to remove by hand so no submodule work is lost.
 
 ## Command line
 
@@ -71,8 +72,8 @@ cleartree scan --json               # the same, for scripts
 cleartree scan --root ~/dev/myrepo  # limit to a folder (repeatable)
 cleartree scan --no-github          # do not ask gh about pull requests
 
-cleartree remove PATH...            # shows what would go; nothing is removed without --yes
-cleartree remove PATH... --yes
+cleartree remove PATH...            # shows what would go, then asks y/N in a terminal
+cleartree remove PATH... --yes      # no question; needed when there is no terminal to ask in
 cleartree remove PATH... --rescue-untracked   # copy untracked files first
 cleartree remove PATH... --force              # override Keep reasons (not hard blocks)
 cleartree remove PATH... --delete-branch      # also delete the branch, only if merged
@@ -99,7 +100,7 @@ scripts/make-dmg.sh 0.1.0       # dist/ClearTree-0.1.0.dmg and .zip
 
 ## Privacy
 
-No telemetry, no accounts. Clear Tree uses the network only when you ask it to: `git fetch` for "Refresh from remote", and `gh` for pull request status. It also checks the GitHub Releases page once a day for a newer version, and that check can be turned off in Settings. Nothing from your repositories is sent anywhere.
+No telemetry, no accounts. Clear Tree runs `git fetch` only when you click "Refresh from remote". During scans it runs `gh` by default (when it is installed and signed in) to check which pull requests were merged; turn that off in Settings or with `--no-github`. It also checks the GitHub Releases page once a day for a newer version, and that check can be turned off in Settings. Nothing else from your repositories is sent anywhere.
 
 ## License
 
