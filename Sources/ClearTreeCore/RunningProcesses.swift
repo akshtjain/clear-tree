@@ -63,11 +63,13 @@ public enum RunningProcesses {
         return result
     }
 
-    /// A process whose cwd is `path` or inside it, compared by resolved path components.
+    /// A process whose cwd is `path` or inside it, compared by resolved path components
+    /// ignoring case (the default macOS volume is case-insensitive, so this errs toward blocking).
     public static func holder(of path: URL, in cwds: [ProcessCwd]) -> ProcessCwd? {
-        let base = path.resolvingSymlinksInPath().pathComponents
+        func components(_ url: URL) -> [String] { url.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() } }
+        let base = components(path)
         return cwds.first { cwd in
-            let c = cwd.path.resolvingSymlinksInPath().pathComponents
+            let c = components(cwd.path)
             return c.count >= base.count && Array(c.prefix(base.count)) == base
         }
     }

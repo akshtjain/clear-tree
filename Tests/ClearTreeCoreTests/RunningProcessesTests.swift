@@ -20,6 +20,12 @@ import Testing
         #expect(RunningProcesses.holder(of: wt, in: [cwd("/a")]) == nil)
     }
 
+    @Test func holderMatchesIgnoringCase() {
+        let p = ProcessCwd(pid: 7, name: "zsh", path: URL(fileURLWithPath: "/x/dev/wt/sub"))
+        #expect(RunningProcesses.holder(of: URL(fileURLWithPath: "/x/Dev/wt"), in: [p]) == p)
+        #expect(RunningProcesses.holder(of: URL(fileURLWithPath: "/x/Dev/wt2"), in: [p]) == nil)
+    }
+
     @Test func unavailableLsofReturnsNil() async {
         let r = await RunningProcesses.cwdsIfAvailable(lsofPath: "/nonexistent/lsof")
         #expect(r == nil)
