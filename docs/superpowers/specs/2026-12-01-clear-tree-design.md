@@ -274,14 +274,14 @@ unless `--force` is given with the reason printed.
 ## Distribution
 
 - GitHub repository on the owner's **personal account**
-  (`<username>/clear-tree`; can move to an org later), MIT licence, README
+  (`akshtjain/clear-tree`; can move to an org later), MIT licence, README
   with screenshots and the gotchas above.
 - **First releases are unsigned** (no Apple Developer account yet).
   GitHub Actions builds a universal `.dmg` and a `.zip` on tagged releases,
   ad-hoc signed. The README explains the one-time right-click → Open (or
   System Settings → Privacy & Security → Open Anyway) step and why.
 - Homebrew through the owner's own tap
-  (`brew install --cask <username>/tap/clear-tree`), since the main
+  (`brew install --cask akshtjain/tap/clear-tree`), since the main
   Homebrew cask list doesn't accept unsigned apps.
 - No auto-updater in the unsigned phase: the app checks the GitHub
   Releases API once a day (can be turned off) and shows "Version X is
@@ -289,7 +289,7 @@ unless `--force` is given with the reason printed.
 - Later, once a Developer ID exists: signing and notarisation in the same
   workflow (certificate as repository secrets), Sparkle updates, and a
   submission to the main Homebrew cask list.
-- Bundle identifier: `io.github.<username>.cleartree`.
+- Bundle identifier: `io.github.akshtjain.cleartree`.
 
 ## Left to the builder
 
