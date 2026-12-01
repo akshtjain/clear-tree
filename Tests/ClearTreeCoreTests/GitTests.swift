@@ -195,3 +195,16 @@ import Testing
     #expect(await Shell.loginShellPath(shell: shell.path, timeout: 3) == ["/a/bin"])
     #expect(ContinuousClock.now - start < .seconds(20))  // not the 30 s the background program runs
 }
+
+/// Many commands running at once must not hold up another command's timeout:
+/// blocking pipe reads on Swift's shared worker pool used to starve its timer.
+@Test func timeoutsFireWhileManyCommandsRun() async throws {
+    let busy = (0..<48).map { _ in Task { try? await Shell.run("/bin/sleep", ["2"]) } }
+    defer { busy.forEach { $0.cancel() } }
+    try await Task.sleep(for: .milliseconds(100))
+    let start = ContinuousClock.now
+    await #expect(throws: ShellError.self) {
+        _ = try await Shell.run("/bin/sleep", ["5"], timeout: .milliseconds(200))
+    }
+    #expect(ContinuousClock.now - start < .milliseconds(1500))
+}

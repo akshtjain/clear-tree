@@ -91,10 +91,19 @@ public enum Shell {
         await loginShellPath(shell: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh", timeout: 3) ?? []
     }
 
-    private static func currentSearchDirectories() async -> [String] {
+    private static func searchDirectories(loginPath: [String]) -> [String] {
         searchDirectories(path: ProcessInfo.processInfo.environment["PATH"] ?? "",
                           home: FileManager.default.homeDirectoryForCurrentUser,
-                          loginPath: await loginPathTask.value)
+                          loginPath: loginPath)
+    }
+
+    /// Finds `executable` without starting a login shell when it can: absolute paths and
+    /// tools on the usual folders resolve at once, and only a tool found nowhere else
+    /// waits for the login shell's PATH (read once per process).
+    static func locate(_ executable: String) async -> String? {
+        if let found = resolve(executable, in: searchDirectories(loginPath: [])) { return found }
+        if executable.contains("/") { return nil }
+        return resolve(executable, in: searchDirectories(loginPath: await loginPathTask.value))
     }
 
     /// Runs `<shell> -l -c 'printf %s "$PATH"'` and returns its folders, or nil on any
@@ -118,9 +127,12 @@ public enum Shell {
                 if once.claim() { cont.resume(returning: false) }
                 return
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+            // A dedicated thread, not a GCD or Swift concurrency timer: those pools can
+            // be busy with blocking pipe reads, which would let the deadline slip.
+            Thread {
+                Thread.sleep(forTimeInterval: timeout)
                 if once.claim() { cont.resume(returning: false) }
-            }
+            }.start()
         }
         guard exited else {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -143,6 +155,13 @@ public enum Shell {
         return dirs.isEmpty ? nil : dirs
     }
 
+    /// Reads a pipe to its end on a dedicated thread.
+    static func readToEnd(_ handle: FileHandle) async -> Data {
+        await withCheckedContinuation { (cont: CheckedContinuation<Data, Never>) in
+            Thread { cont.resume(returning: handle.readDataToEndOfFile()) }.start()
+        }
+    }
+
     static func resolve(_ executable: String, in dirs: [String]) -> String? {
         let fm = FileManager.default
         if executable.contains("/") {
@@ -161,8 +180,7 @@ public enum Shell {
         in cwd: URL? = nil,
         timeout: Duration = .seconds(60)
     ) async throws -> ShellResult {
-        let dirs = await currentSearchDirectories()
-        guard let path = resolve(executable, in: dirs) else {
+        guard let path = await locate(executable) else {
             throw ShellError.executableNotFound(executable)
         }
         let box = ProcessBox()
@@ -173,7 +191,9 @@ public enum Shell {
         var env = ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"
-        env["PATH"] = dirs.joined(separator: ":")
+        // The child gets the usual folders plus the folder its own tool came from.
+        let toolDir = (path as NSString).deletingLastPathComponent
+        env["PATH"] = ([toolDir] + searchDirectories(loginPath: [])).joined(separator: ":")
         process.environment = env
 
         let outPipe = Pipe()
@@ -183,8 +203,10 @@ public enum Shell {
         process.standardInput = FileHandle.nullDevice
 
         // Read both pipes concurrently so a full pipe buffer can never block the child.
-        let outTask = Task.detached { outPipe.fileHandleForReading.readDataToEndOfFile() }
-        let errTask = Task.detached { errPipe.fileHandleForReading.readDataToEndOfFile() }
+        // Each blocking read gets its own thread: on Swift's shared pool, a few running
+        // commands could occupy every worker and stall timers and other work.
+        let outTask = Task { await readToEnd(outPipe.fileHandleForReading) }
+        let errTask = Task { await readToEnd(errPipe.fileHandleForReading) }
         let timer = Task {
             try await Task.sleep(for: timeout)
             box.terminateForTimeout()
