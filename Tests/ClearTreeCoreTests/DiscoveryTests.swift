@@ -230,4 +230,12 @@ import Foundation
         let result = await Discovery(home: home, roots: [t.root]).run()
         #expect(!result.orphans.contains { Discovery.key($0.path) == Discovery.key(stray) })
     }
+
+    @Test func ownRepositoryOfALinkedWorktree() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feature")
+        #expect(Discovery.ownRepository(of: wt).map(Discovery.key) == Discovery.key(t.main))
+        #expect(Discovery.ownRepository(of: t.main) == nil)
+    }
 }

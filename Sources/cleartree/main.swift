@@ -147,12 +147,27 @@ func runRemove(_ items: [String]) async -> Int32 {
     let scanner = ClearTreeCore.Scanner(options: options)
     let scan = await scanner.scan()
     guard scan.gitAvailable else { fail("git was not found. Install the Command Line Tools with xcode-select --install.") }
+    func report(for target: URL, in scan: ScanReport) -> WorktreeReport? {
+        scan.reports.first { $0.worktree.path.resolvingSymlinksInPath().standardizedFileURL == target }
+    }
+
+    // A target outside the roots: look in the repository its own .git file names.
+    var reports: [URL: WorktreeReport] = [:]
+    for target in targets {
+        if let r = report(for: target, in: scan) {
+            reports[target] = r
+        } else if let repo = Discovery.ownRepository(of: target) {
+            let own = ScanOptions(home: home, roots: [repo], useGitHub: !args.flags.contains("--no-github"),
+                                  includeAgentFolders: false)
+            reports[target] = report(for: target, in: await ClearTreeCore.Scanner(options: own).scan())
+        }
+    }
 
     let force = args.flags.contains("--force")
     var worst: Int32 = 0
     var plan: [WorktreeReport] = []
     for (raw, target) in zip(args.positional, targets) {
-        guard let report = scan.reports.first(where: { $0.worktree.path.resolvingSymlinksInPath().standardizedFileURL == target }) else {
+        guard let report = reports[target] else {
             err("cleartree: \(raw) is not a worktree Clear Tree knows about")
             worst = max(worst, 1)
             continue

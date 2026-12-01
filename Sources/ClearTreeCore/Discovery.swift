@@ -230,6 +230,10 @@ public struct Discovery: Sendable {
                 : folder.appendingPathComponent(raw)).standardizedFileURL
     }
 
+    /// The main repository of a linked worktree, read from its `.git` file; nil for
+    /// anything else.
+    public static func ownRepository(of worktree: URL) -> URL? { repoNamed(by: worktree) }
+
     static func repoNamed(by folder: URL) -> URL? {
         guard let gitdir = gitdir(of: folder) else { return nil }
         let parts = gitdir.pathComponents
