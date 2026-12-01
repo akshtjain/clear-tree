@@ -1,0 +1,126 @@
+import Foundation
+import Observation
+import ClearTreeCore
+
+@Observable @MainActor
+final class AppModel {
+    var report: ScanReport?
+    var sizes: [URL: Int64] = [:]
+    var selection = Selection()
+    var filterAgent: Agent?
+    var filterVerdict: Verdict?
+    var freeBytes: Int64 = 0
+    var totalBytes: Int64 = 0
+    var isScanning = false
+    var lastFreed: Int64?
+    var lastErrors: [String] = []
+    var checkForUpdates: Bool {
+        didSet { defaults.set(checkForUpdates, forKey: "checkForUpdates") }
+    }
+    var useGitHub: Bool {
+        didSet { defaults.set(useGitHub, forKey: "useGitHub") }
+    }
+    var roots: [URL] {
+        didSet { defaults.set(roots.map(\.path), forKey: "roots") }
+    }
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let home: URL
+    @ObservationIgnored private let rootsFromEnvironment: Bool
+
+    init(defaults: UserDefaults = .standard,
+         environment: [String: String] = ProcessInfo.processInfo.environment,
+         home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.defaults = defaults
+        self.home = home
+        if let env = environment["CLEARTREE_ROOTS"], !env.isEmpty {
+            roots = env.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+            rootsFromEnvironment = true
+        } else if let saved = defaults.array(forKey: "roots") as? [String] {
+            roots = saved.map { URL(fileURLWithPath: $0) }
+            rootsFromEnvironment = false
+        } else {
+            let fm = FileManager.default
+            roots = [home] + AgentLocations.defaultRoots
+                .map { home.appendingPathComponent($0) }
+                .filter { fm.fileExists(atPath: $0.path) }
+            rootsFromEnvironment = false
+        }
+        useGitHub = defaults.object(forKey: "useGitHub") as? Bool ?? true
+        checkForUpdates = defaults.object(forKey: "checkForUpdates") as? Bool ?? true
+        refreshFreeSpace()
+    }
+
+    private func scanOptions() -> ScanOptions {
+        ScanOptions(home: home, roots: roots, useGitHub: useGitHub,
+                    includeAgentFolders: true)
+    }
+
+    private func refreshFreeSpace() {
+        freeBytes = DiskSpace.freeBytes(for: home)
+        totalBytes = DiskSpace.totalBytes(for: home)
+    }
+
+    func scan() async {
+        isScanning = true
+        defer { isScanning = false }
+        let scanner = Scanner(options: scanOptions())
+        let result = await scanner.scan()
+        report = result
+        sizes = [:]
+        let existing = Set(result.reports.map { $0.worktree.path.standardizedFileURL })
+        selection.paths = selection.paths.intersection(existing)
+        refreshFreeSpace()
+        for await (url, bytes) in scanner.sizes(for: result.reports.map(\.worktree.path)) {
+            sizes[url.standardizedFileURL] = bytes
+        }
+    }
+
+    func refreshFromRemote() async {
+        lastErrors = []
+        isScanning = true
+        for repo in report?.repos ?? [] {
+            do {
+                try await Git(repo: repo.url).fetch()
+            } catch {
+                lastErrors.append("\(repo.name): \(error)")
+            }
+        }
+        await scan()
+    }
+
+    private func remover() -> Remover {
+        Remover(home: home)
+    }
+
+    func delete(_ reports: [WorktreeReport], options: RemovalOptions) async -> [Result<RemovalOutcome, Error>] {
+        let before = DiskSpace.freeBytes(for: home)
+        let remover = remover()
+        var results: [Result<RemovalOutcome, Error>] = []
+        for r in reports {
+            do { results.append(.success(try await remover.remove(r, options: options))) }
+            catch { results.append(.failure(error)) }
+        }
+        lastFreed = max(0, DiskSpace.freeBytes(for: home) - before)
+        await scan()
+        return results
+    }
+
+    func deleteOrphans(_ orphans: [Orphan]) async -> [Result<Void, Error>] {
+        let before = DiskSpace.freeBytes(for: home)
+        let remover = remover()
+        var results: [Result<Void, Error>] = []
+        for o in orphans {
+            do { try await remover.remove(o); results.append(.success(())) }
+            catch { results.append(.failure(error)) }
+        }
+        lastFreed = max(0, DiskSpace.freeBytes(for: home) - before)
+        await scan()
+        return results
+    }
+
+    func clear(_ cache: CacheEntry, force: Bool) async throws {
+        defer { refreshFreeSpace() }
+        try await Caches.clear(cache, force: force)
+    }
+}
