@@ -143,3 +143,45 @@ public struct Assessment: Sendable, Hashable, Codable {
         self.reasons = reasons
     }
 }
+
+/// Everything the verdict engine needs to know about one worktree.
+public struct WorktreeFacts: Sendable, Hashable, Codable {
+    public var isMain: Bool
+    public var isLocked: Bool
+    public var changedCount: Int
+    public var untrackedCount: Int
+    public var preciousIgnoredCount: Int
+    public var hasRemote: Bool
+    public var defaultBranch: String?
+    public var inDefaultBranch: Bool
+    public var remoteBranchesContainingHead: [String]
+    /// nil means GitHub could not be asked (no `gh`, not signed in).
+    public var coveredByMergedPR: Bool?
+    public var unpreservedCommitCount: Int
+    public var branchPushed: Bool
+    public var lastActivity: Date?
+    public var lastFetch: Date?
+    public var runningProcess: ProcessRef?
+
+    public init(isMain: Bool, isLocked: Bool, changedCount: Int, untrackedCount: Int,
+                preciousIgnoredCount: Int, hasRemote: Bool, defaultBranch: String?,
+                inDefaultBranch: Bool, remoteBranchesContainingHead: [String],
+                coveredByMergedPR: Bool?, unpreservedCommitCount: Int, branchPushed: Bool,
+                lastActivity: Date?, lastFetch: Date?, runningProcess: ProcessRef?) {
+        self.isMain = isMain
+        self.isLocked = isLocked
+        self.changedCount = changedCount
+        self.untrackedCount = untrackedCount
+        self.preciousIgnoredCount = preciousIgnoredCount
+        self.hasRemote = hasRemote
+        self.defaultBranch = defaultBranch
+        self.inDefaultBranch = inDefaultBranch
+        self.remoteBranchesContainingHead = remoteBranchesContainingHead
+        self.coveredByMergedPR = coveredByMergedPR
+        self.unpreservedCommitCount = unpreservedCommitCount
+        self.branchPushed = branchPushed
+        self.lastActivity = lastActivity
+        self.lastFetch = lastFetch
+        self.runningProcess = runningProcess
+    }
+}
