@@ -50,3 +50,69 @@ private func report(_ name: String, _ verdict: Verdict) -> WorktreeReport {
 @Test func blockedOnEmptySelectionIsEmpty() {
     #expect(Selection().blocked([report("k", .keep), report("s", .safe)]).isEmpty)
 }
+
+// MARK: Removal options
+
+private func optionsReport(_ verdict: Verdict, untracked: [String] = [], locked: Bool = false,
+                           main: Bool = false, reasons: [Reason] = []) -> WorktreeReport {
+    let base = report("o", verdict)
+    let wt = Worktree(path: base.worktree.path, repo: base.worktree.repo, branch: "o", head: "abc",
+                      isMain: main, isLocked: locked, isPrunable: false, agent: .other)
+    var facts = base.facts
+    facts.untrackedCount = untracked.count
+    facts.isLocked = locked
+    facts.isMain = main
+    return WorktreeReport(worktree: wt, facts: facts, assessment: Assessment(verdict: verdict, reasons: reasons),
+                          untracked: untracked, changed: [], precious: [])
+}
+
+@Test(arguments: [true, false], [true, false])
+func safeNeverGetsOverride(rescue: Bool, single: Bool) throws {
+    let o = try #require(Selection.options(for: optionsReport(.safe), rescue: rescue,
+                                           deleteMergedBranch: true, single: single))
+    #expect(!o.allowOverride)
+    #expect(!o.rescueUntracked)
+    #expect(!o.unlock)
+    #expect(o.deleteMergedBranch)
+}
+
+@Test func reviewWithRescueRescuesWithoutOverride() throws {
+    let o = try #require(Selection.options(for: optionsReport(.review, untracked: ["notes.md"]),
+                                           rescue: true, deleteMergedBranch: false, single: false))
+    #expect(o.rescueUntracked)
+    #expect(!o.allowOverride)
+}
+
+@Test func reviewWithoutRescueIsAnOverride() throws {
+    let o = try #require(Selection.options(for: optionsReport(.review, untracked: ["notes.md"]),
+                                           rescue: false, deleteMergedBranch: false, single: false))
+    #expect(!o.rescueUntracked)
+    #expect(o.allowOverride)
+}
+
+@Test func reviewWithNothingLooseNeedsNoOverride() throws {
+    let o = try #require(Selection.options(for: optionsReport(.review, reasons: [.pushedNotMerged]),
+                                           rescue: false, deleteMergedBranch: false, single: false))
+    #expect(!o.allowOverride)
+    #expect(!o.rescueUntracked)
+}
+
+@Test func keepInBulkHasNoOptions() {
+    #expect(Selection.options(for: optionsReport(.keep, reasons: [.uncommittedChanges(count: 1)]),
+                              rescue: true, deleteMergedBranch: false, single: false) == nil)
+}
+
+@Test func keepAloneOverridesAndUnlocks() throws {
+    let o = try #require(Selection.options(for: optionsReport(.keep, locked: true, reasons: [.locked]),
+                                           rescue: true, deleteMergedBranch: false, single: true))
+    #expect(o.allowOverride)
+    #expect(o.unlock)
+    #expect(!o.rescueUntracked)
+}
+
+@Test func mainCheckoutAndHardBlocksHaveNoOptions() {
+    #expect(Selection.options(for: optionsReport(.keep, main: true, reasons: [.mainWorktree]),
+                              rescue: true, deleteMergedBranch: false, single: true) == nil)
+    let running = optionsReport(.keep, reasons: [.runningProcess(name: "claude", pid: 42)])
+    #expect(Selection.options(for: running, rescue: true, deleteMergedBranch: false, single: true) == nil)
+}

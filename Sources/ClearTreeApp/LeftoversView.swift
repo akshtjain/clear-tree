@@ -8,11 +8,12 @@ struct LeftoversView: View {
     let onFailures: ([RemovalFailure]) -> Void
 
     @State private var sizes: [URL: Int64] = [:]
+    /// Folders whose `.git` file points at a repository that isn't there, read once per list.
+    @State private var staleGitlinks: Set<URL> = []
     @State private var pending: [Orphan] = []
     @State private var isWorking = false
 
     private var orphans: [Orphan] { model.report?.orphans ?? [] }
-    private var folders: [Orphan] { orphans.filter { $0.kind != .prunableEntry } }
 
     var body: some View {
         List {
@@ -37,9 +38,9 @@ struct LeftoversView: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Move all to Trash (\(folders.count))") { pending = orphans }
+                Button("Clear all (\(orphans.count))") { pending = orphans }
                     .disabled(orphans.isEmpty || isWorking)
-                    .help("Move every leftover folder to the Trash and tidy git's list")
+                    .help("Move every leftover folder to the Trash and tidy git's list of missing ones")
             }
         }
         .confirmationDialog(dialogTitle, isPresented: Binding(get: { !pending.isEmpty },
@@ -49,7 +50,10 @@ struct LeftoversView: View {
         } message: {
             Text(dialogMessage)
         }
-        .task(id: orphans.map(\.path)) { await measure() }
+        .task(id: orphans.map(\.path)) {
+            staleGitlinks = Set(orphans.filter(Self.isStaleGitlink).map(\.path))
+            await measure()
+        }
     }
 
     private func row(_ orphan: Orphan) -> some View {
@@ -64,7 +68,7 @@ struct LeftoversView: View {
                 Text(description(of: orphan))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                if isStaleGitlink(orphan) {
+                if staleGitlinks.contains(orphan.path) {
                     Text("If this repository lives on a drive that isn't connected, connect it and scan again first.")
                         .font(.callout)
                         .foregroundStyle(.orange)
@@ -117,7 +121,7 @@ struct LeftoversView: View {
     }
 
     /// A folder whose `.git` file points at a repository that isn't there.
-    private func isStaleGitlink(_ orphan: Orphan) -> Bool {
+    private static func isStaleGitlink(_ orphan: Orphan) -> Bool {
         guard orphan.kind == .unregisteredFolder else { return false }
         var isDir: ObjCBool = false
         let link = orphan.path.appendingPathComponent(".git")
@@ -152,9 +156,6 @@ struct LeftoversView: View {
         Task {
             let results = await model.deleteOrphans(items)
             isWorking = false
-            if !results.contains(where: { if case .success = $0 { true } else { false } }) {
-                model.lastFreed = nil
-            }
             let failures = zip(items, results).compactMap { orphan, result -> RemovalFailure? in
                 guard case .failure(let error) = result else { return nil }
                 return RemovalFailure(name: orphan.path.lastPathComponent, message: ErrorCopy.message(for: error))

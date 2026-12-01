@@ -6,11 +6,11 @@ struct SidebarView: View {
     @Binding var selection: SidebarItem?
     let caches: CacheList
 
-    /// Repositories that have at least one worktree besides their main checkout.
+    /// Every repository found, with the worktrees besides its main checkout.
     private var repos: [(url: URL, name: String, reports: [WorktreeReport])] {
-        let grouped = Dictionary(grouping: model.worktreeReports) { $0.worktree.repo.url.standardizedFileURL }
+        let grouped = Dictionary(grouping: model.allReports) { $0.worktree.repo.url.standardizedFileURL }
         return grouped
-            .map { (url: $0.key, name: $0.value[0].worktree.repo.name, reports: $0.value) }
+            .map { (url: $0.key, name: $0.value[0].worktree.repo.name, reports: $0.value.filter { !$0.isMain }) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 

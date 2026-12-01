@@ -151,11 +151,8 @@ struct CacheDetailView: View {
         lockedBy = nil
         isClearing = true
         Task {
-            let before = DiskSpace.freeBytes(for: FileManager.default.homeDirectoryForCurrentUser)
             do {
                 try await model.clear(entry, force: force)
-                let after = DiskSpace.freeBytes(for: FileManager.default.homeDirectoryForCurrentUser)
-                model.lastFreed = max(0, after - before)
             } catch let locked as CacheLocked {
                 lockedBy = locked.holders
             } catch {

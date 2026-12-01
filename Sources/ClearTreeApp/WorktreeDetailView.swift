@@ -35,14 +35,31 @@ struct WorktreeDetailView: View {
                 .font(.title3.weight(.semibold))
                 .textSelection(.enabled)
                 .lineLimit(3)
-            Text("\(report.worktree.agent.displayName) · \(Display.size(size))")
+            Text(report.isMain ? report.worktree.repo.name
+                               : "\(report.worktree.agent.displayName) · \(Display.size(size))")
                 .foregroundStyle(.secondary)
-            VerdictChip(verdict: verdict, large: true)
-                .padding(.top, 2)
+            if report.isMain {
+                Label("Main checkout", systemImage: "house")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            } else {
+                VerdictChip(verdict: verdict, large: true)
+                    .padding(.top, 2)
+            }
         }
     }
 
-    private var reasons: some View {
+    @ViewBuilder private var reasons: some View {
+        if report.isMain {
+            Text("This is the repository itself. Clear Tree never deletes it.")
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            verdictReasons
+        }
+    }
+
+    private var verdictReasons: some View {
         VStack(alignment: .leading, spacing: 6) {
             let concerns = report.concerns
             if !concerns.isEmpty {
@@ -118,8 +135,10 @@ struct WorktreeDetailView: View {
                     Label("Open in Terminal", systemImage: "terminal")
                 }
             }
-            Button(role: .destructive, action: onDelete) {
-                Label("Delete…", systemImage: "trash")
+            if !report.isMain {
+                Button(role: .destructive, action: onDelete) {
+                    Label("Delete…", systemImage: "trash")
+                }
             }
         }
     }

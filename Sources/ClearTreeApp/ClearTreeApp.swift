@@ -8,7 +8,7 @@ struct ClearTreeApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("Clear Tree") {
+        Window("Clear Tree", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 1000, minHeight: 560)
@@ -70,7 +70,6 @@ struct RootView: View {
     @State private var focused: URL?
     @State private var deleteRequest: DeleteRequest?
     @State private var failures: [RemovalFailure] = []
-    @State private var rescued: [URL] = []
     @State private var showFetchErrors = false
 
     var body: some View {
@@ -142,20 +141,20 @@ struct RootView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
-                    Text("Freed \(CLIFormat.bytes(freed))")
+                    // A tiny delete can measure as nothing; "Freed 0 B" reads like a failure.
+                    Text(freed > 0 ? "Freed \(CLIFormat.bytes(freed))" : "Done")
                         .font(.headline)
-                    if !rescued.isEmpty {
+                    if !model.lastRescued.isEmpty {
                         Text("The files you kept are in ClearTree Rescue in your home folder.")
                             .foregroundStyle(.secondary)
                         Button("Show") {
-                            NSWorkspace.shared.activateFileViewerSelecting(rescued)
+                            NSWorkspace.shared.activateFileViewerSelecting(model.lastRescued)
                         }
                         .controlSize(.small)
                     }
                     Spacer()
                     Button {
-                        model.lastFreed = nil
-                        rescued = []
+                        model.dismissFreed()
                     } label: {
                         Image(systemName: "xmark")
                     }
@@ -210,13 +209,6 @@ struct RootView: View {
     // MARK: Results
 
     private func finish(_ results: [(WorktreeReport, Result<RemovalOutcome, Error>)]) {
-        // Nothing removed means nothing freed: no banner.
-        if !results.contains(where: { if case .success = $0.1 { true } else { false } }) {
-            model.lastFreed = nil
-        }
-        rescued = results.compactMap { (_, result) in
-            if case .success(let outcome) = result { outcome.rescuedTo } else { nil }
-        }
         failures = results.compactMap { (report, result) in
             guard case .failure(let error) = result else { return nil }
             return RemovalFailure(name: report.worktree.path.lastPathComponent,

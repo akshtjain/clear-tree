@@ -28,6 +28,37 @@ public struct Selection: Sendable, Hashable {
         reports.contains { paths.contains($0.worktree.path.standardizedFileURL) && $0.assessment.verdict == .review }
     }
 
+    /// The removal options a confirmed delete uses for one worktree, or nil when the
+    /// worktree can't be deleted this way: the main checkout or a hard block always,
+    /// and a Keep item unless it was confirmed on its own (`single`).
+    ///
+    /// - Safe: never an override.
+    /// - Review with new or worth-keeping files: rescued when `rescue`, otherwise the
+    ///   person's "Delete anyway" is the override.
+    /// - Keep (single only): an override, unlocking a locked worktree.
+    public static func options(for report: WorktreeReport, rescue: Bool,
+                               deleteMergedBranch: Bool, single: Bool) -> RemovalOptions? {
+        if report.worktree.isMain || report.assessment.reasons.contains(where: \.isHardBlock) { return nil }
+        let loose = hasLooseFiles(report)
+        switch report.assessment.verdict {
+        case .safe:
+            return RemovalOptions(deleteMergedBranch: deleteMergedBranch)
+        case .review:
+            return RemovalOptions(rescueUntracked: loose && rescue, allowOverride: loose && !rescue,
+                                  deleteMergedBranch: deleteMergedBranch)
+        case .keep:
+            guard single else { return nil }
+            return RemovalOptions(rescueUntracked: loose && rescue, allowOverride: true,
+                                  deleteMergedBranch: deleteMergedBranch, unlock: report.worktree.isLocked)
+        }
+    }
+
+    /// True when the worktree holds new or worth-keeping ignored files that a delete would lose.
+    public static func hasLooseFiles(_ report: WorktreeReport) -> Bool {
+        !report.untracked.isEmpty || !report.precious.isEmpty
+            || report.facts.untrackedCount > 0 || report.facts.preciousIgnoredCount > 0
+    }
+
     /// Selected worktrees marked keep: excluded from bulk delete.
     public func blocked(_ reports: [WorktreeReport]) -> [WorktreeReport] {
         reports.filter { paths.contains($0.worktree.path.standardizedFileURL) && $0.assessment.verdict == .keep }

@@ -76,7 +76,7 @@ struct DeleteSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(report.worktree.isLocked ? "Unlock and delete" : "I understand, delete", role: .destructive) {
-                    perform([(report, keepOptions(report))])
+                    perform([report])
                 }
             }
             working
@@ -109,7 +109,7 @@ struct DeleteSheet: View {
                 if reviewItems.isEmpty {
                     Button(reports.count == 1 ? "Delete 1 worktree" : "Delete \(reports.count) worktrees",
                            role: .destructive) {
-                        perform(reports.map { ($0, bulkOptions($0)) })
+                        perform(reports)
                     }
                 } else {
                     Button("Continue…") { step = .review }
@@ -148,7 +148,7 @@ struct DeleteSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 320)
-            if reviewItems.contains(where: hasLooseFiles) {
+            if reviewItems.contains(where: Selection.hasLooseFiles) {
                 rescueToggle
             }
             HStack {
@@ -157,7 +157,7 @@ struct DeleteSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Delete anyway", role: .destructive) {
-                    perform(reports.map { ($0, bulkOptions($0)) })
+                    perform(reports)
                 }
             }
             working
@@ -218,26 +218,14 @@ struct DeleteSheet: View {
 
     // MARK: Options
 
-    private func hasLooseFiles(_ r: WorktreeReport) -> Bool {
-        !r.untracked.isEmpty || !r.precious.isEmpty
-            || r.facts.untrackedCount > 0 || r.facts.preciousIgnoredCount > 0
-    }
-
-    private func bulkOptions(_ r: WorktreeReport) -> RemovalOptions {
-        let loose = r.assessment.verdict == .review && hasLooseFiles(r)
-        return RemovalOptions(rescueUntracked: loose && rescue,
-                              allowOverride: loose && !rescue,
-                              deleteMergedBranch: deleteMergedBranches)
-    }
-
-    private func keepOptions(_ r: WorktreeReport) -> RemovalOptions {
-        RemovalOptions(rescueUntracked: hasLooseFiles(r) && rescue,
-                       allowOverride: true,
-                       deleteMergedBranch: deleteMergedBranches,
-                       unlock: r.worktree.isLocked)
-    }
-
-    private func perform(_ items: [(WorktreeReport, RemovalOptions)]) {
+    /// Items the core rules give no options (the main checkout, a hard block, Keep in
+    /// bulk) are never sent to the remover.
+    private func perform(_ chosen: [WorktreeReport]) {
+        let items = chosen.compactMap { r in
+            Selection.options(for: r, rescue: rescue, deleteMergedBranch: deleteMergedBranches,
+                              single: request.single).map { (r, $0) }
+        }
+        guard !items.isEmpty else { dismiss(); return }
         isWorking = true
         Task {
             let results = await model.delete(items)

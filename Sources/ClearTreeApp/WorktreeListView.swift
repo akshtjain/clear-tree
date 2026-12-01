@@ -5,16 +5,17 @@ import ClearTreeCore
 // MARK: Shared display helpers
 
 extension AppModel {
-    /// Worktrees the app lists. A repository's main checkout is the repository
-    /// itself, never something to clear, so it is left out.
-    var worktreeReports: [WorktreeReport] {
-        report?.reports.filter { !$0.worktree.isMain } ?? []
-    }
+    /// Every row the app lists, main checkouts included.
+    var allReports: [WorktreeReport] { report?.reports ?? [] }
 
-    /// Worktrees of one repository, or of all of them when `scope` is nil.
+    /// Worktrees that could be cleared: everything but each repository's main checkout,
+    /// which is the repository itself. Counts, totals and selection use these.
+    var worktreeReports: [WorktreeReport] { allReports.filter { !$0.worktree.isMain } }
+
+    /// Rows of one repository, or of all of them when `scope` is nil, main checkouts included.
     func reports(in scope: URL?) -> [WorktreeReport] {
-        guard let scope else { return worktreeReports }
-        return worktreeReports.filter { $0.worktree.repo.url.standardizedFileURL == scope }
+        guard let scope else { return allReports }
+        return allReports.filter { $0.worktree.repo.url.standardizedFileURL == scope }
     }
 
     func size(of report: WorktreeReport) -> Int64? {
@@ -31,6 +32,7 @@ extension WorktreeReport {
     var id: URL { worktree.path.standardizedFileURL }
     var name: String { worktree.path.lastPathComponent }
     var hardBlock: Reason? { assessment.reasons.first(where: \.isHardBlock) }
+    var isMain: Bool { worktree.isMain }
     /// Reasons that hold the worktree back (Keep and Review).
     var concerns: [Reason] { assessment.reasons.filter { !$0.isReassurance } }
     /// Reasons that show the work is saved elsewhere.
@@ -119,7 +121,10 @@ struct WorktreeRow: Identifiable {
     var id: URL { report.id }
     var name: String { report.name }
     var agent: String { report.worktree.agent.displayName }
-    var sizeKey: Int64 { size ?? -1 }
+    var isMain: Bool { report.isMain }
+    /// The main checkout's size counts its worktrees too and frees nothing, so it isn't shown.
+    var shownSize: Int64? { isMain ? nil : size }
+    var sizeKey: Int64 { shownSize ?? -1 }
     var activityKey: Date { report.facts.lastActivity ?? .distantPast }
     var verdict: Verdict { report.assessment.verdict }
 }
@@ -135,6 +140,12 @@ struct WorktreeListView: View {
     @State private var showInspector = true
 
     private var scoped: [WorktreeReport] { model.reports(in: scope) }
+    private var clearable: [WorktreeReport] { scoped.filter { !$0.isMain } }
+
+    /// Nothing at all to clear: no worktrees besides main checkouts, and no leftovers.
+    private var nothingToClear: Bool {
+        scope == nil ? clearable.isEmpty && (model.report?.orphans.isEmpty ?? true) : scoped.isEmpty
+    }
 
     private var visible: [WorktreeReport] {
         scoped.filter {
@@ -147,11 +158,11 @@ struct WorktreeListView: View {
         visible.map { WorktreeRow(report: $0, size: model.size(of: $0)) }.sorted(using: sortOrder)
     }
 
-    private var safeInView: Set<URL> { Selection.allSafe(visible) }
+    private var safeInView: Set<URL> { Selection.allSafe(visible.filter { !$0.isMain }) }
 
     private var focusedReport: WorktreeReport? {
         guard let focused else { return nil }
-        return model.worktreeReports.first { $0.id == focused }
+        return model.allReports.first { $0.id == focused }
     }
 
     private var title: String {
@@ -161,7 +172,7 @@ struct WorktreeListView: View {
 
     var body: some View {
         Group {
-            if scoped.isEmpty {
+            if nothingToClear {
                 ContentUnavailableView {
                     Label("Nothing to clear", systemImage: "checkmark.circle")
                 } description: {
@@ -184,11 +195,11 @@ struct WorktreeListView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(title)
-        .navigationSubtitle("\(Display.count(scoped.count, "worktree", "worktrees")) · \(CLIFormat.bytes(model.totalSize(of: scoped)))")
+        .navigationSubtitle("\(Display.count(clearable.count, "worktree", "worktrees")) · \(CLIFormat.bytes(model.totalSize(of: clearable)))")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !scoped.isEmpty { StatusBar(deleteRequest: $deleteRequest) }
+            if !nothingToClear { StatusBar(deleteRequest: $deleteRequest) }
         }
-        .inspector(isPresented: scoped.isEmpty ? .constant(false) : $showInspector) {
+        .inspector(isPresented: nothingToClear ? .constant(false) : $showInspector) {
             Group {
                 if let report = focusedReport {
                     WorktreeDetailView(report: report, size: model.size(of: report)) {
@@ -207,7 +218,8 @@ struct WorktreeListView: View {
     private var table: some View {
         Table(rows, selection: $focused, sortOrder: $sortOrder) {
             TableColumn("") { row in
-                checkbox(for: row.report)
+                // The main checkout is the repository itself: nothing to tick.
+                if !row.isMain { checkbox(for: row.report) }
             }
             .width(22)
             TableColumn("Name", value: \.name) { row in
@@ -222,28 +234,38 @@ struct WorktreeListView: View {
                             .lineLimit(1)
                     }
                 }
+                .opacity(row.isMain ? 0.55 : 1)
                 .help(row.report.worktree.path.displayPath)
             }
             .width(min: 140, ideal: 220)
             TableColumn("Verdict", value: \.verdict) { row in
-                VerdictChip(verdict: row.verdict)
+                if row.isMain {
+                    Label("Main checkout", systemImage: "house")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    VerdictChip(verdict: row.verdict)
+                }
             }
-            .width(min: 84, ideal: 92)
+            .width(min: 84, ideal: 110)
             TableColumn("Size", value: \.sizeKey) { row in
-                Text(Display.size(row.size))
+                Text(row.isMain ? "–" : Display.size(row.size))
                     .monospacedDigit()
-                    .foregroundStyle(row.size == nil ? .secondary : .primary)
+                    .foregroundStyle(row.shownSize == nil ? .secondary : .primary)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .width(min: 64, ideal: 72)
             TableColumn("Last activity", value: \.activityKey) { row in
                 Text(Display.activity(row.report.facts.lastActivity))
                     .monospacedDigit()
+                    .opacity(row.isMain ? 0.55 : 1)
             }
             .width(min: 70, ideal: 88)
             TableColumn("Agent", value: \.agent) { row in
-                Text(row.agent)
+                Text(row.isMain ? "–" : row.agent)
                     .lineLimit(1)
+                    .opacity(row.isMain ? 0.55 : 1)
             }
             .width(min: 70, ideal: 95)
         }
@@ -263,7 +285,7 @@ struct WorktreeListView: View {
             // A disabled control shows no tooltip of its own, so the explanation sits on its container.
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
-            .help(selectable ? "" : "Keep: \(report.assessment.reasons.first?.text ?? "Clear Tree keeps this one")")
+            .help(selectable ? "" : "Keep: \(report.concerns.first?.text ?? "Clear Tree keeps this one")")
     }
 
     @ToolbarContentBuilder private var listToolbar: some ToolbarContent {

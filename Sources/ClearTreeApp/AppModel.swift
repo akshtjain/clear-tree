@@ -12,7 +12,10 @@ final class AppModel {
     var freeBytes: Int64 = 0
     var totalBytes: Int64 = 0
     var isScanning = false
+    /// Space freed by the last delete or clear, measured from the disk; nil when nothing was removed.
     var lastFreed: Int64?
+    /// Rescue folders the last delete copied files into; empty after any other delete or clear.
+    var lastRescued: [URL] = []
     var lastErrors: [String] = []
     var checkForUpdates: Bool {
         didSet { defaults.set(checkForUpdates, forKey: "checkForUpdates") }
@@ -117,7 +120,8 @@ final class AppModel {
             do { results.append(.success(try await remover.remove(r, options: options))) }
             catch { results.append(.failure(error)) }
         }
-        lastFreed = max(0, DiskSpace.freeBytes(for: home) - before)
+        let outcomes = results.compactMap { try? $0.get() }
+        recordFreed(since: before, removedAny: !outcomes.isEmpty, rescued: outcomes.compactMap(\.rescuedTo))
         await scan()
         return results
     }
@@ -130,13 +134,27 @@ final class AppModel {
             do { try await remover.remove(o); results.append(.success(())) }
             catch { results.append(.failure(error)) }
         }
-        lastFreed = max(0, DiskSpace.freeBytes(for: home) - before)
+        recordFreed(since: before, removedAny: results.contains { (try? $0.get()) != nil }, rescued: [])
         await scan()
         return results
     }
 
     func clear(_ cache: CacheEntry, force: Bool) async throws {
         defer { refreshFreeSpace() }
+        let before = DiskSpace.freeBytes(for: home)
         try await Caches.clear(cache, force: force)
+        recordFreed(since: before, removedAny: true, rescued: [])
+    }
+
+    func dismissFreed() {
+        lastFreed = nil
+        lastRescued = []
+    }
+
+    /// Every path that frees space reports through here, so the banner never shows
+    /// another action's rescue note, and a run that removed nothing shows no banner.
+    private func recordFreed(since before: Int64, removedAny: Bool, rescued: [URL]) {
+        lastFreed = removedAny ? max(0, DiskSpace.freeBytes(for: home) - before) : nil
+        lastRescued = rescued
     }
 }
