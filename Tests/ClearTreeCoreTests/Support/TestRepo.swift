@@ -67,6 +67,18 @@ struct TestRepo {
         try await git(dir, ["push", "-u", "origin", branch])
     }
 
+    /// Adds a submodule named `sub` (its own small repository) to `main` and commits it.
+    func addSubmodule() async throws -> URL {
+        let source = root.appendingPathComponent("subsource")
+        try await git(root, ["init", "-b", "main", source.path])
+        try write("lib.txt", "lib\n", in: source)
+        try await git(source, ["add", "lib.txt"])
+        try await git(source, ["commit", "-m", "lib"])
+        try await git(main, ["-c", "protocol.file.allow=always", "submodule", "add", source.path, "sub"])
+        try await git(main, ["commit", "-m", "add submodule"])
+        return main.appendingPathComponent("sub")
+    }
+
     func cleanup() {
         try? FileManager.default.removeItem(at: root)
     }

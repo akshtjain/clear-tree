@@ -118,7 +118,7 @@ public struct Git: Sendable {
 
     public func status(at dir: URL) async throws -> StatusCounts {
         let out = try await runChecked(
-            ["-c", "diff.ignoreSubmodules=none", "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"], at: dir)
+            ["status", "--porcelain=v1", "-z", "--ignore-submodules=none", "--ignored=matching", "--untracked-files=all"], at: dir)
         var counts = StatusCounts()
         let fields = out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var i = 0
@@ -137,6 +137,18 @@ public struct Git: Sendable {
             }
         }
         return counts
+    }
+
+    /// Paths of submodules checked out in `dir` (any `submodule status` entry not marked "-").
+    public func populatedSubmodules(at dir: URL) async throws -> [String] {
+        let out = try await runChecked(["submodule", "status", "--recursive"], at: dir)
+        return out.split(separator: "\n").compactMap { line in
+            guard let first = line.first, first != "-" else { return nil }
+            // "<flag><sha> <path> (<describe>)"; the path itself may contain spaces.
+            let rest = line.dropFirst().split(separator: " ", maxSplits: 1).dropFirst().first ?? ""
+            let path = rest.hasSuffix(")") ? (rest.range(of: " (", options: .backwards).map { rest[..<$0.lowerBound] } ?? rest) : rest
+            return String(path)
+        }
     }
 
     public func defaultBranch() async -> String? {

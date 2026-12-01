@@ -133,3 +133,23 @@ import Testing
             == "This took too long, so Clear Tree stopped waiting. Nothing else was changed.")
     #expect(ShellError.executableNotFound("gh").userMessage == "Clear Tree couldn't find gh.")
 }
+
+@Test func dirtySubmoduleCountsEvenWhenConfiguredToBeIgnored() async throws {
+    let t = try await TestRepo.make(withRemote: false)
+    defer { t.cleanup() }
+    let sub = try await t.addSubmodule()
+    try await t.git(t.main, ["config", "submodule.sub.ignore", "all"])
+    try t.write("lib.txt", "edited\n", in: sub)
+    let status = try await Git(repo: t.main).status(at: t.main)
+    #expect(status.changed == ["sub"])
+}
+
+@Test func populatedSubmodulesAreListed() async throws {
+    let t = try await TestRepo.make(withRemote: false)
+    defer { t.cleanup() }
+    #expect(try await Git(repo: t.main).populatedSubmodules(at: t.main).isEmpty)
+    _ = try await t.addSubmodule()
+    #expect(try await Git(repo: t.main).populatedSubmodules(at: t.main) == ["sub"])
+    let wt = try await t.addWorktree(name: "wt", branch: "feature")
+    #expect(try await Git(repo: t.main).populatedSubmodules(at: wt).isEmpty)  // not initialised there
+}

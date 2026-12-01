@@ -432,6 +432,21 @@ import Foundation
         #expect(Remover.gitTookTooLong == "git took too long to remove this worktree. Nothing else was changed; check it in Finder.")
     }
 
+    @Test func worktreeWithPopulatedSubmoduleIsRefused() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        _ = try await t.addSubmodule()
+        try await t.git(t.main, ["push", "origin", "main"])
+        let wt = try await mergedWorktree(t)
+        try await t.git(wt, ["-c", "protocol.file.allow=always", "submodule", "update", "--init"])
+        let r = try await report(t, path: wt, branch: "feature")
+        await #expect(throws: RemovalError.gitFailed(Remover.hasSubmodules)) {
+            try await remover(home: try home(t)).remove(r, options: options(override: true))
+        }
+        #expect(exists(wt.appendingPathComponent("sub/lib.txt")))
+        #expect(Remover.hasSubmodules == "This worktree has submodules. Clear Tree leaves it for you to remove by hand so no submodule work is lost.")
+    }
+
     @Test func staleGitlinkFolderIsTrashed() async throws {
         let t = try await TestRepo.make()
         defer { t.cleanup() }

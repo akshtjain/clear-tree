@@ -49,6 +49,7 @@ public struct RemovalOutcome: Sendable, Hashable {
 /// again right before removal, never on the report the caller passes in.
 public struct Remover: Sendable {
     public static let rescueFolderName = "ClearTree Rescue"
+    static let hasSubmodules = "This worktree has submodules. Clear Tree leaves it for you to remove by hand so no submodule work is lost."
     static let gitTookTooLong = "git took too long to remove this worktree. Nothing else was changed; check it in Finder."
     /// How deep below an orphan folder to look for a `.git` entry.
     static let orphanGitSearchDepth = 3
@@ -97,6 +98,9 @@ public struct Remover: Sendable {
         // Without a readable status the file lists are empty, not complete: nothing
         // would be rescued and --force would delete files nobody was shown.
         guard fresh.statusReadable else { throw RemovalError.gitFailed("Couldn't read this worktree's status") }
+        // Work inside a checked-out submodule is outside what Clear Tree checks or rescues.
+        let submodules = try await gitStep { try await git.populatedSubmodules(at: worktree.path) }
+        if !submodules.isEmpty { throw RemovalError.gitFailed(Self.hasSubmodules) }
 
         let keepReasons = assessment.verdict == .keep ? assessment.reasons.filter(Self.isKeepReason) : []
         if !keepReasons.isEmpty && !options.allowOverride { throw RemovalError.needsOverride(keepReasons) }
