@@ -38,7 +38,8 @@ struct SidebarView: View {
             if !clearable.isEmpty {
                 Section("Caches") {
                     ForEach(clearable, id: \.id) { entry in
-                        row(entry.name, "archivebox", detail: Display.size(caches.sizes[entry.id]))
+                        row(entry.name, "archivebox",
+                            detail: entry.measurable ? Display.size(caches.sizes[entry.id]) : "")
                             .tag(SidebarItem.cache(entry.id))
                     }
                 }

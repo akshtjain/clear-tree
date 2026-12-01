@@ -11,6 +11,23 @@ import Testing
         #expect(r[1].pid == 9 && r[1].path.path == "/tmp")
     }
 
+    /// Process folders are compared as text: resolving them on disk would
+    /// touch other apps' private folders and make macOS ask for Music or
+    /// Photos access on Clear Tree's behalf.
+    @Test func holderComparesProcessPathsWithoutTouchingDisk() {
+        func cwd(_ p: String) -> ProcessCwd { ProcessCwd(pid: 1, name: "a", path: URL(fileURLWithPath: p, isDirectory: true)) }
+        let wt = URL(fileURLWithPath: "/var/clear-tree-missing/wt", isDirectory: true)
+        #expect(RunningProcesses.holder(of: wt, in: [cwd("/private/var/clear-tree-missing/wt/sub")]) != nil)
+        #expect(RunningProcesses.holder(of: wt, in: [cwd("/private/var/clear-tree-missing/wt2")]) == nil)
+        let tmp = URL(fileURLWithPath: "/private/tmp/clear-tree-missing", isDirectory: true)
+        #expect(RunningProcesses.holder(of: tmp, in: [cwd("/tmp/clear-tree-missing")]) != nil)
+    }
+
+    @Test func parsedPathsAreDirectoriesWithoutAsking() {
+        let r = RunningProcesses.parse(lsofOutput: "p1\ncx\nn/Users/x/Library/Containers/com.apple.Music/Data\n")
+        #expect(r.first?.path.hasDirectoryPath == true)
+    }
+
     @Test func holderMatchesInsideNotSibling() {
         func cwd(_ p: String) -> ProcessCwd { ProcessCwd(pid: 1, name: "a", path: URL(fileURLWithPath: p)) }
         let wt = URL(fileURLWithPath: "/a/wt")

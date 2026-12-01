@@ -26,7 +26,9 @@ public enum RunningProcesses {
     public static func cwdsIfAvailable(lsofPath: String = "/usr/sbin/lsof") async -> [ProcessCwd]? {
         let uid = String(getuid())
         guard let r = try? await Shell.run(
-            lsofPath, ["-a", "-d", "cwd", "-F", "pcn", "-u", uid], timeout: .seconds(20))
+            // -b: report names from the kernel without stat-ing them, so lsof (running as
+            // Clear Tree) never reaches into other apps' private folders. -w: no warnings.
+            lsofPath, ["-b", "-w", "-a", "-d", "cwd", "-F", "pcn", "-u", uid], timeout: .seconds(20))
         else { return nil }
         let cwds = parse(lsofOutput: r.stdout)
         return cwds.isEmpty ? nil : cwds
@@ -54,7 +56,10 @@ public enum RunningProcesses {
                 name = value
             case "n":
                 if let pid, value.hasPrefix("/") {
-                    result.append(ProcessCwd(pid: pid, name: name, path: URL(fileURLWithPath: value)))
+                    // isDirectory given up front: without it Foundation stats the path to
+                    // find out, which can reach into other apps' private folders.
+                    result.append(ProcessCwd(pid: pid, name: name,
+                                             path: URL(fileURLWithPath: value, isDirectory: true)))
                 }
             default:
                 break
@@ -63,14 +68,27 @@ public enum RunningProcesses {
         return result
     }
 
-    /// A process whose cwd is `path` or inside it, compared by resolved path components
-    /// ignoring case (the default macOS volume is case-insensitive, so this errs toward blocking).
+    /// A process whose cwd is `path` or inside it, compared by path components ignoring
+    /// case (the default macOS volume is case-insensitive, so this errs toward blocking).
+    ///
+    /// Only `path` (a worktree Clear Tree already reads) is resolved on disk. Process
+    /// folders are compared as text: many sit inside other apps' private containers
+    /// (Music, Photos), and touching those makes macOS ask for access on our behalf.
     public static func holder(of path: URL, in cwds: [ProcessCwd]) -> ProcessCwd? {
-        func components(_ url: URL) -> [String] { url.resolvingSymlinksInPath().pathComponents.map { $0.lowercased() } }
-        let base = components(path)
+        let base = lexicalComponents(path.resolvingSymlinksInPath().path)
         return cwds.first { cwd in
-            let c = components(cwd.path)
+            let c = lexicalComponents(cwd.path.path)
             return c.count >= base.count && Array(c.prefix(base.count)) == base
         }
+    }
+
+    /// Lower-cased components with macOS's `/private` alias for var, tmp and etc removed,
+    /// worked out from the text alone.
+    static func lexicalComponents(_ path: String) -> [String] {
+        var parts = path.split(separator: "/", omittingEmptySubsequences: true).map { $0.lowercased() }
+        if parts.count >= 2, parts[0] == "private", ["var", "tmp", "etc"].contains(parts[1]) {
+            parts.removeFirst()
+        }
+        return parts
     }
 }

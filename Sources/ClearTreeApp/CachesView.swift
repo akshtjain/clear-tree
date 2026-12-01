@@ -13,13 +13,14 @@ final class CacheList {
     func load() async {
         entries = Caches.catalogue(home: home)
         sizes = [:]
-        for entry in entries {
+        for entry in entries where entry.measurable {
             let url = entry.path
             sizes[entry.id] = await Task.detached(priority: .utility) { Sizer.allocatedBytes(of: url) }.value
         }
     }
 
     func measure(_ entry: CacheEntry) async {
+        guard entry.measurable else { return }
         let url = entry.path
         sizes[entry.id] = await Task.detached(priority: .utility) { Sizer.allocatedBytes(of: url) }.value
     }
@@ -42,7 +43,7 @@ struct CacheDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(entry.name)
                         .font(.title2.weight(.semibold))
-                    Text(Display.size(caches.sizes[entry.id]))
+                    Text(entry.measurable ? Display.size(caches.sizes[entry.id]) : "Size shown by docker system df")
                         .font(.title3)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

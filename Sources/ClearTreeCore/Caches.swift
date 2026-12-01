@@ -16,9 +16,12 @@ public struct CacheEntry: Sendable, Hashable, Codable {
     public let action: ClearAction
     public let lockFile: URL?
     public let doNotTouch: Bool
+    /// False when measuring `path` would mean reading another app's private data.
+    public let measurable: Bool
 
     public init(id: String, name: String, path: URL, explanation: String,
-                action: ClearAction, lockFile: URL? = nil, doNotTouch: Bool = false) {
+                action: ClearAction, lockFile: URL? = nil, doNotTouch: Bool = false,
+                measurable: Bool = true) {
         self.id = id
         self.name = name
         self.path = path
@@ -26,6 +29,7 @@ public struct CacheEntry: Sendable, Hashable, Codable {
         self.action = action
         self.lockFile = lockFile
         self.doNotTouch = doNotTouch
+        self.measurable = measurable
     }
 }
 
@@ -41,7 +45,8 @@ public struct CacheToolMissing: Error {
 public struct CacheNotClearable: Error { public let id: String }
 
 public enum Caches {
-    public static func catalogue(home: URL) -> [CacheEntry] {
+    public static func catalogue(home: URL,
+                                 applications: URL = URL(fileURLWithPath: "/Applications", isDirectory: true)) -> [CacheEntry] {
         func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
         let all: [CacheEntry] = [
             CacheEntry(id: "uv", name: "uv", path: at(".cache/uv"),
@@ -71,9 +76,12 @@ public enum Caches {
             CacheEntry(id: "whisper", name: "Whisper models", path: at(".cache/whisper"),
                        explanation: "Speech models Whisper downloaded. Clearing it means a model downloads again the next time you transcribe.",
                        action: .trashFolder),
-            CacheEntry(id: "docker", name: "Docker", path: at("Library/Containers/com.docker.docker"),
-                       explanation: "Images, containers and build layers Docker keeps. Clearing it with the command below means images download or build again when needed.",
-                       action: .manual("docker system prune -a (add --volumes only if you don't need local database data)")),
+            // Docker's data lives in its own app container; reading it would make macOS ask
+            // for access to another app's data, so Docker is found from the app and not measured.
+            CacheEntry(id: "docker", name: "Docker", path: applications.appendingPathComponent("Docker.app"),
+                       explanation: "Images, containers and build layers Docker keeps. Run docker system df to see how much space they use. Clearing it with the command below means images download or build again when needed.",
+                       action: .manual("docker system prune -a (add --volumes only if you don't need local database data)"),
+                       measurable: false),
             CacheEntry(id: "claude-vm", name: "Claude desktop app", path: at("Library/Application Support/Claude/vm_bundles"),
                        explanation: "Used by the Claude desktop app; it downloads it again if removed.",
                        action: .none, doNotTouch: true),
