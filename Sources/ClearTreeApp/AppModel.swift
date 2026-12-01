@@ -105,10 +105,15 @@ final class AppModel {
     }
 
     func delete(_ reports: [WorktreeReport], options: RemovalOptions) async -> [Result<RemovalOutcome, Error>] {
+        await delete(reports.map { ($0, options) })
+    }
+
+    /// Removes each worktree with its own options (Safe and Review items differ), then rescans once.
+    func delete(_ items: [(WorktreeReport, RemovalOptions)]) async -> [Result<RemovalOutcome, Error>] {
         let before = DiskSpace.freeBytes(for: home)
         let remover = remover()
         var results: [Result<RemovalOutcome, Error>] = []
-        for r in reports {
+        for (r, options) in items {
             do { results.append(.success(try await remover.remove(r, options: options))) }
             catch { results.append(.failure(error)) }
         }
