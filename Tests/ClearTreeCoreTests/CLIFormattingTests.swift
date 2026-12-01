@@ -7,6 +7,8 @@ import Testing
     #expect(CLIFormat.bytes(512) == "512 B")
     #expect(CLIFormat.bytes(0) == "0 B")
     #expect(CLIFormat.bytes(1536) == "1.5 KB")
+    #expect(CLIFormat.bytes(1_048_575) == "1.0 MB")
+    #expect(CLIFormat.bytes(1_048_575 * 1024) == "1.0 GB")
     #expect(CLIFormat.bytes(5 * 1024 * 1024) == "5.0 MB")
 }
 

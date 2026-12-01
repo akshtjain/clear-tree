@@ -7,11 +7,14 @@ public struct Discovery: Sendable {
     public let roots: [URL]
     public let maxDepth: Int
     public let gitPath: String
+    public let includeAgentFolders: Bool
 
     static let skippedNames: Set<String> = ["node_modules", ".build", "Library"]
     static let bookkeepingFiles: Set<String> = [".codex-worktree-name", ".DS_Store"]
 
-    public init(home: URL, roots: [URL], maxDepth: Int = 4, gitPath: String = "git") {
+    public init(home: URL, roots: [URL], maxDepth: Int = 4, gitPath: String = "git",
+                includeAgentFolders: Bool = true) {
+        self.includeAgentFolders = includeAgentFolders
         self.home = home
         self.roots = roots
         self.maxDepth = maxDepth
@@ -23,7 +26,7 @@ public struct Discovery: Sendable {
         var candidates: [String: URL] = [:]
         func add(_ url: URL) { candidates[Self.key(url)] = Self.real(url) }
         for root in roots { for repo in findRepos(under: root) { add(repo) } }
-        let agentFolders = Self.agentWorktreeFolders(home: home)
+        let agentFolders = includeAgentFolders ? Self.agentWorktreeFolders(home: home) : []
         for folder in agentFolders {
             if let repo = Self.repoNamed(by: folder) { add(repo) }
         }
@@ -64,7 +67,7 @@ public struct Discovery: Sendable {
             result.orphans.append(Orphan(path: url, kind: kind,
                                          agent: AgentLocations.agent(for: url, home: home), repo: repo))
         }
-        for (_, scan) in AgentLocations.scanFolders(home: home) {
+        for (_, scan) in (includeAgentFolders ? AgentLocations.scanFolders(home: home) : []) {
             classifyLeftovers(in: scan, registered: registered, report: report)
         }
         for scan in scans {

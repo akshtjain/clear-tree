@@ -36,8 +36,12 @@ func parse(_ items: [String], valueFlags: Set<String>, boolFlags: Set<String>) -
     var i = 0
     while i < items.count {
         let item = items[i]
+        if item == "--" {
+            args.positional.append(contentsOf: items[(i + 1)...])
+            break
+        }
         if valueFlags.contains(item) {
-            guard i + 1 < items.count else { fail("\(item) needs a value") }
+            guard i + 1 < items.count, !items[i + 1].hasPrefix("-") else { fail("\(item) needs a value") }
             args.roots.append(items[i + 1])
             i += 2
             continue
@@ -80,30 +84,19 @@ func measure(_ scanner: ClearTreeCore.Scanner, _ report: ScanReport) async -> [S
     return sizes
 }
 
-struct JSONOutput: Encodable {
-    let worktrees: [WorktreeReport]
-    let orphans: [Orphan]
-    let gitAvailable: Bool
-    let scannedAt: Date
-    let sizes: [String: Int64]
-}
-
 func runScan(_ items: [String]) async -> Int32 {
     let args = parse(items, valueFlags: ["--root"], boolFlags: ["--json", "--no-github"])
     if let extra = args.positional.first { fail("unexpected argument \(extra)") }
-    let options = ScanOptions(home: home, roots: roots(explicit: args.roots), useGitHub: !args.flags.contains("--no-github"))
+    let options = ScanOptions(home: home, roots: roots(explicit: args.roots), useGitHub: !args.flags.contains("--no-github"),
+                              includeAgentFolders: args.roots.isEmpty)
     let scanner = ClearTreeCore.Scanner(options: options)
     let report = await scanner.scan()
-    guard report.gitAvailable else { fail("git was not found. Install the Command Line Tools with xcode-select --install.") }
+    let json = args.flags.contains("--json")
+    guard report.gitAvailable || json else { fail("git was not found. Install the Command Line Tools with xcode-select --install.") }
     let sizes = await measure(scanner, report)
 
-    if args.flags.contains("--json") {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        let payload = JSONOutput(worktrees: report.reports, orphans: report.orphans,
-                                 gitAvailable: report.gitAvailable, scannedAt: report.scannedAt, sizes: sizes)
-        guard let data = try? encoder.encode(payload) else { fail("could not encode the scan") }
+    if json {
+        guard let data = try? CLIJSON.encode(report, sizes: sizes) else { fail("could not encode the scan") }
         FileHandle.standardOutput.write(data)
         out("")
         return 0
@@ -157,14 +150,15 @@ func runRemove(_ items: [String]) async -> Int32 {
     guard !args.positional.isEmpty else { fail("remove needs at least one PATH") }
     let targets = args.positional.map(resolved)
     let options = ScanOptions(home: home, roots: roots(explicit: args.roots, extra: targets),
-                              useGitHub: !args.flags.contains("--no-github"))
+                              useGitHub: !args.flags.contains("--no-github"),
+                              includeAgentFolders: args.roots.isEmpty)
     let scanner = ClearTreeCore.Scanner(options: options)
     let scan = await scanner.scan()
     guard scan.gitAvailable else { fail("git was not found. Install the Command Line Tools with xcode-select --install.") }
 
     let force = args.flags.contains("--force")
     var worst: Int32 = 0
-    var plan: [(WorktreeReport, String)] = []
+    var plan: [WorktreeReport] = []
     for (raw, target) in zip(args.positional, targets) {
         guard let report = scan.reports.first(where: { $0.worktree.path.resolvingSymlinksInPath().standardizedFileURL == target }) else {
             err("cleartree: \(raw) is not a worktree Clear Tree knows about")
@@ -186,7 +180,7 @@ func runRemove(_ items: [String]) async -> Int32 {
         }
         let branchNote = args.flags.contains("--delete-branch") ? "Branch is deleted if it is merged" : "Branch is kept"
         out("  \(branchNote)")
-        plan.append((report, raw))
+        plan.append(report)
     }
     if plan.isEmpty { return worst }
 
@@ -207,7 +201,7 @@ func runRemove(_ items: [String]) async -> Int32 {
     let removal = RemovalOptions(rescueUntracked: args.flags.contains("--rescue-untracked"),
                                  allowOverride: force, deleteMergedBranch: args.flags.contains("--delete-branch"),
                                  unlock: force)
-    for (report, _) in plan {
+    for report in plan {
         do {
             let outcome = try await remover.remove(report, options: removal)
             out("Removed \(outcome.path.path)")

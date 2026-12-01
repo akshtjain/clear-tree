@@ -10,7 +10,7 @@ public enum CLIFormat {
         let units = ["KB", "MB", "GB", "TB"]
         var size = Double(value) / 1024
         var unit = 0
-        while size >= 1024 && unit < units.count - 1 {
+        while (size >= 1024 || (size * 10).rounded() / 10 >= 1024) && unit < units.count - 1 {
             size /= 1024
             unit += 1
         }

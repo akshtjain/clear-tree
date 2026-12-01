@@ -162,3 +162,24 @@ import Foundation
         #expect(result.worktrees.count == 2)
     }
 }
+
+@Suite struct DiscoveryAgentFolderTests {
+    @Test func skipsAgentFoldersWhenAsked() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let leftover = home.appendingPathComponent(".cursor/worktrees/x/abcd")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        let wt = home.appendingPathComponent(".cursor/worktrees/repo/ab12")
+        try FileManager.default.createDirectory(at: wt.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await t.git(t.main, ["worktree", "add", "-b", "cursor/ab12", wt.path])
+        let elsewhere = t.root.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let off = await Discovery(home: home, roots: [elsewhere], includeAgentFolders: false).run()
+        #expect(off.orphans.isEmpty)
+        #expect(off.worktrees.isEmpty)
+        let on = await Discovery(home: home, roots: [elsewhere]).run()
+        #expect(!on.orphans.isEmpty)
+        #expect(!on.worktrees.isEmpty)
+    }
+}

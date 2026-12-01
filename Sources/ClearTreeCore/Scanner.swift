@@ -43,8 +43,11 @@ public struct ScanOptions: Sendable {
     public var useGitHub: Bool
     public var gitPath: String
     public var maxDepth: Int
+    public var includeAgentFolders: Bool
 
-    public init(home: URL, roots: [URL], useGitHub: Bool = true, gitPath: String = "git", maxDepth: Int = 4) {
+    public init(home: URL, roots: [URL], useGitHub: Bool = true, gitPath: String = "git", maxDepth: Int = 4,
+                includeAgentFolders: Bool = true) {
+        self.includeAgentFolders = includeAgentFolders
         self.home = home
         self.roots = roots
         self.useGitHub = useGitHub
@@ -81,7 +84,8 @@ public actor Scanner {
             return ScanReport(reports: [], orphans: [], repos: [], gitAvailable: false, scannedAt: now)
         }
         let discovery = await Discovery(home: options.home, roots: options.roots,
-                                        maxDepth: options.maxDepth, gitPath: git).run()
+                                        maxDepth: options.maxDepth, gitPath: git,
+                                        includeAgentFolders: options.includeAgentFolders).run()
         let lookup: PullRequestLookup = options.useGitHub ? GhPullRequestLookup() : NoPullRequestLookup()
         let collector = FactCollector(prLookup: lookup, processes: await RunningProcesses.cwds(),
                                       now: now, gitPath: git)
