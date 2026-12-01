@@ -17,6 +17,8 @@ final class AppModel {
     /// Rescue folders the last delete copied files into; empty after any other delete or clear.
     var lastRescued: [URL] = []
     var lastErrors: [String] = []
+    /// A newer release than this build, until the person dismisses it.
+    var availableUpdate: AvailableUpdate?
     var checkForUpdates: Bool {
         didSet { defaults.set(checkForUpdates, forKey: "checkForUpdates") }
     }
@@ -54,6 +56,23 @@ final class AppModel {
         useGitHub = defaults.object(forKey: "useGitHub") as? Bool ?? true
         checkForUpdates = defaults.object(forKey: "checkForUpdates") as? Bool ?? true
         refreshFreeSpace()
+    }
+
+    /// Asks GitHub for the newest release at most once every 24 hours, and only when the setting is on.
+    func checkForUpdatesIfDue(now: Date = Date()) async {
+        guard checkForUpdates else { return }
+        if let last = defaults.object(forKey: "lastUpdateCheck") as? Date,
+           now.timeIntervalSince(last) < 24 * 60 * 60 { return }
+        guard let latest = await UpdateCheck.latest() else { return }
+        defaults.set(now, forKey: "lastUpdateCheck")
+        guard UpdateCheck.isNewer(latest.version, than: ClearTreeVersion),
+              defaults.string(forKey: "dismissedUpdateVersion") != latest.version else { return }
+        availableUpdate = AvailableUpdate(version: latest.version, url: latest.url)
+    }
+
+    func dismissUpdate() {
+        if let update = availableUpdate { defaults.set(update.version, forKey: "dismissedUpdateVersion") }
+        availableUpdate = nil
     }
 
     private func scanOptions() -> ScanOptions {
@@ -157,4 +176,9 @@ final class AppModel {
         lastFreed = removedAny ? max(0, DiskSpace.freeBytes(for: home) - before) : nil
         lastRescued = rescued
     }
+}
+
+struct AvailableUpdate: Equatable {
+    let version: String
+    let url: URL
 }

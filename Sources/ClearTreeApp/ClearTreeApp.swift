@@ -88,6 +88,7 @@ struct RootView: View {
             await model.scan()
             await caches.load()
         }
+        .task { await model.checkForUpdatesIfDue() }
         .sheet(item: $deleteRequest) { request in
             DeleteSheet(request: request) { results in finish(results) }
                 .environment(model)
@@ -136,6 +137,30 @@ struct RootView: View {
     }
 
     @ViewBuilder private var banner: some View {
+        if let update = model.availableUpdate {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundStyle(.secondary)
+                    Text("Version \(update.version) is available")
+                        .font(.headline)
+                    Button("Download") { NSWorkspace.shared.open(update.url) }
+                        .controlSize(.small)
+                    Spacer()
+                    Button {
+                        model.dismissUpdate()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Dismiss")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                Divider()
+            }
+            .background(.bar)
+        }
         if let freed = model.lastFreed {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
