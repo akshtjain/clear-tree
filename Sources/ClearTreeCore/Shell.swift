@@ -15,6 +15,14 @@ public struct ShellResult: Sendable {
 public enum ShellError: Error, Equatable {
     case executableNotFound(String)
     case timedOut(String)
+
+    /// Plain copy for people, instead of Foundation's error strings.
+    public var userMessage: String {
+        switch self {
+        case .executableNotFound(let name): "Clear Tree couldn't find \(name)."
+        case .timedOut: "This took too long, so Clear Tree stopped waiting. Nothing else was changed."
+        }
+    }
 }
 
 private final class ProcessBox: @unchecked Sendable {

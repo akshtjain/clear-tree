@@ -268,6 +268,8 @@ enum ErrorCopy {
         case let e as CacheClearFailed:
             let details = e.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return details.isEmpty ? "The tool reported an error but gave no details." : details
+        case let e as ShellError:
+            return e.userMessage
         case let e as CacheToolMissing:
             return "\(e.name) isn't installed, so Clear Tree can't clear its cache. You can delete the folder in Finder instead."
         default:

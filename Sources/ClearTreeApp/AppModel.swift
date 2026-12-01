@@ -112,6 +112,8 @@ final class AppModel {
         for repo in report?.repos ?? [] {
             do {
                 try await Git(repo: repo.url).fetch()
+            } catch let error as ShellError {
+                lastErrors.append("\(repo.name): \(error.userMessage)")
             } catch {
                 lastErrors.append("\(repo.name): \(error)")
             }

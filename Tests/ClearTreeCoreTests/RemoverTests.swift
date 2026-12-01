@@ -407,6 +407,31 @@ import Foundation
         #expect(record.isLocked)
     }
 
+    @Test func slowGitRemoveReportsCalmly() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        let r = try await report(t, path: wt, branch: "feature")
+        // A git that hangs on `worktree remove` and passes everything else through.
+        let fake = t.root.appendingPathComponent("slowgit")
+        try """
+        #!/bin/sh
+        for a in "$@"; do [ "$a" = remove ] && exec sleep 30; done
+        exec git "$@"
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        let slow = Remover(home: try home(t), gitPath: fake.path, prLookup: FakePRLookup(shas: nil),
+                           processProvider: { [] }, gitTimeout: .milliseconds(500))
+        await #expect(throws: RemovalError.gitFailed(Remover.gitTookTooLong)) {
+            try await slow.remove(r, options: options())
+        }
+    }
+
+    @Test func gitTimeoutDefaultsToThirtyMinutes() {
+        #expect(Git.longTimeout == .seconds(30 * 60))
+        #expect(Remover.gitTookTooLong == "git took too long to remove this worktree. Nothing else was changed; check it in Finder.")
+    }
+
     @Test func staleGitlinkFolderIsTrashed() async throws {
         let t = try await TestRepo.make()
         defer { t.cleanup() }

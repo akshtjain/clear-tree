@@ -127,3 +127,9 @@ import Testing
     let r = try await Shell.run("sh", ["-c", "yes abcdefghij | head -c 300000"])
     #expect(r.stdout.count == 300000)
 }
+
+@Test func shellErrorsHaveCalmMessages() {
+    #expect(ShellError.timedOut("git fetch --all --prune").userMessage
+            == "This took too long, so Clear Tree stopped waiting. Nothing else was changed.")
+    #expect(ShellError.executableNotFound("gh").userMessage == "Clear Tree couldn't find gh.")
+}

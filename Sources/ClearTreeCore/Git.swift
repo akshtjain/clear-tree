@@ -40,20 +40,27 @@ public struct GitError: Error, CustomStringConvertible {
 }
 
 public struct Git: Sendable {
+    /// How long removing, pruning and fetching may take: a big worktree on a slow
+    /// disk, or a fetch over a poor connection, can take many minutes.
+    public static let longTimeout: Duration = .seconds(30 * 60)
+
     public let repo: URL
     public let gitPath: String
+    /// The limit for the slow commands above.
+    public let slowCommandTimeout: Duration
 
-    public init(repo: URL, gitPath: String = "git") {
+    public init(repo: URL, gitPath: String = "git", slowCommandTimeout: Duration = Git.longTimeout) {
         self.repo = repo
         self.gitPath = gitPath
+        self.slowCommandTimeout = slowCommandTimeout
     }
 
-    private func run(_ args: [String], at dir: URL? = nil) async throws -> ShellResult {
-        try await Shell.run(gitPath, ["-C", (dir ?? repo).path] + args)
+    private func run(_ args: [String], at dir: URL? = nil, timeout: Duration = .seconds(60)) async throws -> ShellResult {
+        try await Shell.run(gitPath, ["-C", (dir ?? repo).path] + args, timeout: timeout)
     }
 
-    private func runChecked(_ args: [String], at dir: URL? = nil) async throws -> String {
-        let r = try await run(args, at: dir)
+    private func runChecked(_ args: [String], at dir: URL? = nil, timeout: Duration = .seconds(60)) async throws -> String {
+        let r = try await run(args, at: dir, timeout: timeout)
         guard r.status == 0 else {
             throw GitError(command: args.joined(separator: " "), status: r.status, stderr: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -192,14 +199,14 @@ public struct Git: Sendable {
     // MARK: Mutations
 
     public func fetch() async throws {
-        _ = try await runChecked(["fetch", "--all", "--prune"])
+        _ = try await runChecked(["fetch", "--all", "--prune"], timeout: slowCommandTimeout)
     }
 
     public func removeWorktree(_ path: URL, force: Bool) async throws {
         var args = ["worktree", "remove"]
         if force { args.append("--force") }
         args.append(path.path)
-        _ = try await runChecked(args)
+        _ = try await runChecked(args, timeout: slowCommandTimeout)
     }
 
     public func unlockWorktree(_ path: URL) async throws {
@@ -211,7 +218,7 @@ public struct Git: Sendable {
     }
 
     public func prune() async throws {
-        _ = try await runChecked(["worktree", "prune"])
+        _ = try await runChecked(["worktree", "prune"], timeout: slowCommandTimeout)
     }
 
     public func deleteBranch(_ name: String) async throws {

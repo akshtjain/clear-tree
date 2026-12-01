@@ -49,11 +49,14 @@ public struct RemovalOutcome: Sendable, Hashable {
 /// again right before removal, never on the report the caller passes in.
 public struct Remover: Sendable {
     public static let rescueFolderName = "ClearTree Rescue"
+    static let gitTookTooLong = "git took too long to remove this worktree. Nothing else was changed; check it in Finder."
     /// How deep below an orphan folder to look for a `.git` entry.
     static let orphanGitSearchDepth = 3
 
     public let home: URL
     public let gitPath: String
+    /// The limit for `git worktree remove` and `git worktree prune`.
+    public let gitTimeout: Duration
     private let prLookup: PullRequestLookup
     private let processProvider: @Sendable () async -> [ProcessCwd]?
     private let now: @Sendable () -> Date
@@ -63,9 +66,11 @@ public struct Remover: Sendable {
                 prLookup: PullRequestLookup = GhPullRequestLookup(),
                 processProvider: @escaping @Sendable () async -> [ProcessCwd]? = { await RunningProcesses.cwdsIfAvailable() },
                 now: @escaping @Sendable () -> Date = Date.init,
-                trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+                trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+                gitTimeout: Duration = Git.longTimeout) {
         self.home = home
         self.gitPath = gitPath
+        self.gitTimeout = gitTimeout
         self.prLookup = prLookup
         self.processProvider = processProvider
         self.now = now
@@ -76,7 +81,7 @@ public struct Remover: Sendable {
 
     public func remove(_ report: WorktreeReport, options: RemovalOptions) async throws -> RemovalOutcome {
         if report.worktree.isMain { throw RemovalError.hardBlocked(.mainWorktree) }
-        let git = Git(repo: report.worktree.repo.url, gitPath: gitPath)
+        let git = Git(repo: report.worktree.repo.url, gitPath: gitPath, slowCommandTimeout: gitTimeout)
         let worktree = try await liveWorktree(report.worktree, git: git)
         if worktree.isMain { throw RemovalError.hardBlocked(.mainWorktree) }
 
@@ -251,7 +256,7 @@ public struct Remover: Sendable {
             try trash(orphan.path)
         case .prunableEntry:
             guard let repo = orphan.repo else { throw RemovalError.notAnOrphan }
-            let git = Git(repo: repo.url, gitPath: gitPath)
+            let git = Git(repo: repo.url, gitPath: gitPath, slowCommandTimeout: gitTimeout)
             try await gitStep { try await git.prune() }
         }
     }
@@ -288,6 +293,8 @@ public struct Remover: Sendable {
             return try await body()
         } catch let error as GitError {
             throw RemovalError.gitFailed(error.description)
+        } catch ShellError.timedOut {
+            throw RemovalError.gitFailed(Self.gitTookTooLong)
         }
     }
 }
