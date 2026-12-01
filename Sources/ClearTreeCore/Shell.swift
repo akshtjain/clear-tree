@@ -25,6 +25,19 @@ public enum ShellError: Error, Equatable {
     }
 }
 
+/// True for the first caller only.
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
+    }
+}
+
 private final class ProcessBox: @unchecked Sendable {
     let process = Process()
     private let lock = NSLock()
@@ -59,15 +72,83 @@ private final class ProcessBox: @unchecked Sendable {
 
 public enum Shell {
     private static let extraSearchDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+    /// Where version managers and installers put tools for one user.
+    private static let homeSearchDirs = [".local/bin", ".cargo/bin", ".bun/bin", ".volta/bin"]
 
-    static func resolve(_ executable: String) -> String? {
+    /// An app opened from Finder gets a short PATH, so add the usual tool folders
+    /// and the PATH the person's login shell sets up, in that order, without repeats.
+    static func searchDirectories(path: String, home: URL, loginPath: [String]) -> [String] {
+        let candidates = path.split(separator: ":").map(String.init)
+            + extraSearchDirs
+            + homeSearchDirs.map { home.appendingPathComponent($0).path }
+            + loginPath
+        var seen = Set<String>()
+        return candidates.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// The login shell's PATH, read once per process. Empty when it can't be read.
+    private static let loginPathTask = Task<[String], Never> {
+        await loginShellPath(shell: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh", timeout: 3) ?? []
+    }
+
+    private static func currentSearchDirectories() async -> [String] {
+        searchDirectories(path: ProcessInfo.processInfo.environment["PATH"] ?? "",
+                          home: FileManager.default.homeDirectoryForCurrentUser,
+                          loginPath: await loginPathTask.value)
+    }
+
+    /// Runs `<shell> -l -c 'printf %s "$PATH"'` and returns its folders, or nil on any
+    /// failure or after `timeout` seconds. Only the last line counts, since startup
+    /// files can print their own text first. Output is read once the shell exits, not
+    /// at end of file: a program the startup files leave running may hold the pipe open.
+    static func loginShellPath(shell: String, timeout: TimeInterval) async -> [String]? {
+        guard FileManager.default.isExecutableFile(atPath: shell) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: shell)
+        process.arguments = ["-l", "-c", "printf %s \"$PATH\""]
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+
+        let once = OnceFlag()
+        let exited: Bool = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            process.terminationHandler = { _ in if once.claim() { cont.resume(returning: true) } }
+            do { try process.run() } catch {
+                if once.claim() { cont.resume(returning: false) }
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if once.claim() { cont.resume(returning: false) }
+            }
+        }
+        guard exited else {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            return nil
+        }
+        guard process.terminationStatus == 0 else { return nil }
+
+        let fd = out.fileHandleForReading.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            guard n > 0 else { break }
+            data.append(buffer, count: n)
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        guard let last = text.split(separator: "\n").last else { return nil }
+        let dirs = last.split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+        return dirs.isEmpty ? nil : dirs
+    }
+
+    static func resolve(_ executable: String, in dirs: [String]) -> String? {
         let fm = FileManager.default
         if executable.contains("/") {
             return fm.isExecutableFile(atPath: executable) ? executable : nil
         }
-        let pathDirs = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-            .split(separator: ":").map(String.init)
-        for dir in pathDirs + extraSearchDirs {
+        for dir in dirs {
             let candidate = (dir as NSString).appendingPathComponent(executable)
             if fm.isExecutableFile(atPath: candidate) { return candidate }
         }
@@ -80,7 +161,8 @@ public enum Shell {
         in cwd: URL? = nil,
         timeout: Duration = .seconds(60)
     ) async throws -> ShellResult {
-        guard let path = resolve(executable) else {
+        let dirs = await currentSearchDirectories()
+        guard let path = resolve(executable, in: dirs) else {
             throw ShellError.executableNotFound(executable)
         }
         let box = ProcessBox()
@@ -91,8 +173,7 @@ public enum Shell {
         var env = ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"
         env["GIT_OPTIONAL_LOCKS"] = "0"
-        let dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        env["PATH"] = (dirs + extraSearchDirs.filter { !dirs.contains($0) }).joined(separator: ":")
+        env["PATH"] = dirs.joined(separator: ":")
         process.environment = env
 
         let outPipe = Pipe()

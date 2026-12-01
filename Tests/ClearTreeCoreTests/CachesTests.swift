@@ -76,6 +76,20 @@ import Testing
         } catch let m as CacheToolMissing { #expect(m.name == "definitely-not-a-tool-xyz") }
     }
 
+    @Test func pipPurgesWithPip3AndFallsBackToPip() throws {
+        let home = try tempHome()
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Library/Caches/pip"),
+                                                withIntermediateDirectories: true)
+        let pip = try #require(Caches.catalogue(home: home).first { $0.id == "pip" })
+        #expect(pip.action == .command(["pip3", "cache", "purge"]))
+        #expect(Caches.commandLines(for: pip, force: false) == [["pip3", "cache", "purge"], ["pip", "cache", "purge"]])
+    }
+
+    @Test func missingToolCopy() {
+        #expect(CacheToolMissing(name: "pnpm").message
+                == "Clear Tree couldn't find pnpm. If it's installed somewhere unusual, you can delete the folder in Finder instead.")
+    }
+
     @Test func forceFlagOnlyForUv() async throws {
         let e = CacheEntry(id: "uv", name: "uv", path: URL(fileURLWithPath: "/tmp"), explanation: "",
                            action: .command(["/bin/echo", "cache", "clean"]))

@@ -153,3 +153,45 @@ import Testing
     let wt = try await t.addWorktree(name: "wt", branch: "feature")
     #expect(try await Git(repo: t.main).populatedSubmodules(at: wt).isEmpty)  // not initialised there
 }
+
+@Test func searchPathIncludesUserToolFoldersAndLoginPath() {
+    let home = URL(fileURLWithPath: "/Users/u")
+    let dirs = Shell.searchDirectories(path: "/usr/bin:/bin", home: home, loginPath: ["/login/bin", "/bin"])
+    #expect(dirs == ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                     "/Users/u/.local/bin", "/Users/u/.cargo/bin", "/Users/u/.bun/bin", "/Users/u/.volta/bin",
+                     "/login/bin"])
+}
+
+@Test func loginShellPathReadsTheLastLine() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cleartree-shell-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let shell = dir.appendingPathComponent("fakesh")
+    try "#!/bin/sh\necho 'welcome'\nprintf %s '/a/bin:/b/bin'\n".write(to: shell, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+    #expect(await Shell.loginShellPath(shell: shell.path, timeout: 3) == ["/a/bin", "/b/bin"])
+}
+
+@Test func loginShellPathGivesUpQuietly() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cleartree-shell-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let shell = dir.appendingPathComponent("slowsh")
+    // Would print a PATH after 10 seconds; giving up at the timeout means nil.
+    try "#!/bin/sh\nsleep 10\nprintf %s '/late/bin'\n".write(to: shell, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+    #expect(await Shell.loginShellPath(shell: shell.path, timeout: 0.5) == nil)
+    #expect(await Shell.loginShellPath(shell: "/nonexistent/sh", timeout: 1) == nil)
+}
+
+@Test func loginShellPathDoesNotWaitForProgramsTheShellLeftRunning() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cleartree-shell-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let shell = dir.appendingPathComponent("agentsh")
+    try "#!/bin/sh\nsleep 30 &\nprintf %s '/a/bin'\n".write(to: shell, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+    let start = ContinuousClock.now
+    #expect(await Shell.loginShellPath(shell: shell.path, timeout: 3) == ["/a/bin"])
+    #expect(ContinuousClock.now - start < .seconds(20))  // not the 30 s the background program runs
+}

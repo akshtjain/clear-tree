@@ -32,7 +32,12 @@ public struct CacheEntry: Sendable, Hashable, Codable {
 /// Programs hold the cache lock; name them instead of waiting on it.
 public struct CacheLocked: Error { public let holders: [ProcessCwd] }
 public struct CacheClearFailed: Error { public let stderr: String }
-public struct CacheToolMissing: Error { public let name: String }
+public struct CacheToolMissing: Error {
+    public let name: String
+    public var message: String {
+        "Clear Tree couldn't find \(name). If it's installed somewhere unusual, you can delete the folder in Finder instead."
+    }
+}
 public struct CacheNotClearable: Error { public let id: String }
 
 public enum Caches {
@@ -53,7 +58,7 @@ public enum Caches {
                        action: .command(["brew", "cleanup", "-s"])),
             CacheEntry(id: "pip", name: "pip", path: at("Library/Caches/pip"),
                        explanation: "Python packages pip downloaded. Clearing it means they download again the next time an install needs them.",
-                       action: .command(["pip", "cache", "purge"])),
+                       action: .command(["pip3", "cache", "purge"])),
             CacheEntry(id: "xcode-derived", name: "Xcode build files", path: at("Library/Developer/Xcode/DerivedData"),
                        explanation: "Build results Xcode keeps for your projects. Clearing it means the next build of each project takes longer.",
                        action: .trashContents),
@@ -85,6 +90,17 @@ public enum Caches {
         return force && entry.id == "uv" ? cmd + ["--force"] : cmd
     }
 
+    /// Tools tried in turn when the first is not installed.
+    private static let fallbackTools = ["pip3": "pip"]
+
+    /// The command, then the same command with each fallback tool.
+    static func commandLines(for entry: CacheEntry, force: Bool) -> [[String]] {
+        guard let cmd = commandLine(for: entry, force: force), let tool = cmd.first else { return [] }
+        var lines = [cmd]
+        if let fallback = fallbackTools[tool] { lines.append([fallback] + cmd.dropFirst()) }
+        return lines
+    }
+
     public static func clear(
         _ entry: CacheEntry,
         force: Bool,
@@ -98,15 +114,18 @@ public enum Caches {
         }
         switch entry.action {
         case .command:
-            guard let cmd = commandLine(for: entry, force: force), let tool = cmd.first else {
-                throw CacheNotClearable(id: entry.id)
+            let lines = commandLines(for: entry, force: force)
+            guard let first = lines.first?.first else { throw CacheNotClearable(id: entry.id) }
+            var result: ShellResult?
+            for cmd in lines {
+                do {
+                    result = try await Shell.run(cmd[0], Array(cmd.dropFirst()), timeout: .seconds(600))
+                    break
+                } catch ShellError.executableNotFound {
+                    continue
+                }
             }
-            let result: ShellResult
-            do {
-                result = try await Shell.run(tool, Array(cmd.dropFirst()), timeout: .seconds(600))
-            } catch ShellError.executableNotFound {
-                throw CacheToolMissing(name: tool)
-            }
+            guard let result else { throw CacheToolMissing(name: first) }
             if result.status != 0 { throw CacheClearFailed(stderr: result.stderr) }
         case .trashContents:
             let children = try FileManager.default.contentsOfDirectory(
