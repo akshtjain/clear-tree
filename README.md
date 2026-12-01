@@ -2,7 +2,7 @@
 
 Coding agents give every task its own git worktree and rarely clean up. On the machine this app came from, one repository had 108 Claude Code worktrees (40 GB), Cursor held 19 GB more and Codex 9.4 GB, on a disk that was 90% full.
 
-Clear Tree finds those folders, says in plain words which ones are safe to delete, and never deletes work that exists nowhere else. It is a small native Mac app (about 5 MB, SwiftUI) with a command-line tool that uses the same scanner and the same rules.
+Clear Tree finds those folders, says in plain words which ones are safe to delete, and never deletes work that exists nowhere else. It is a small native Mac app (under 10 MB, SwiftUI) with a command-line tool that uses the same scanner and the same rules.
 
 <!-- screenshot: docs/screenshots/main.png -->
 
@@ -26,7 +26,7 @@ Removing a worktree keeps its branch, so it can be checked out again.
 brew install --cask akshtjain/tap/clear-tree
 ```
 
-This also puts `cleartree` on your path. Requires macOS 14 (Sonoma) or later, Apple Silicon or Intel.
+This also puts `cleartree` on your path. The first-launch steps below apply to Homebrew installs too. Requires macOS 14 (Sonoma) or later, Apple Silicon or Intel.
 
 ## First launch
 

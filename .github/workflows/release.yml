@@ -5,53 +5,84 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: macos-15
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       sha256: ${{ steps.checksums.outputs.dmg_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Version from tag
+      - name: Validate tag and derive version
         id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Tag '$TAG' is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-suffix." >&2
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Test
         run: scripts/test.sh
 
       - name: Build app (universal)
-        run: scripts/build-app.sh "${{ steps.version.outputs.version }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-app.sh "$VERSION"
 
       - name: Make DMG and zip
-        run: scripts/make-dmg.sh "${{ steps.version.outputs.version }}"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/make-dmg.sh "$VERSION"
 
       - name: Checksums
         id: checksums
         working-directory: dist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          shasum -a 256 "ClearTree-${{ steps.version.outputs.version }}.dmg" "ClearTree-${{ steps.version.outputs.version }}.zip" > SHA256SUMS.txt
+          shasum -a 256 "ClearTree-$VERSION.dmg" "ClearTree-$VERSION.zip" > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          echo "dmg_sha256=$(shasum -a 256 "ClearTree-${{ steps.version.outputs.version }}.dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "dmg_sha256=$(shasum -a 256 "ClearTree-$VERSION.dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          DMG_SHA256: ${{ steps.checksums.outputs.dmg_sha256 }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "dist/ClearTree-${{ steps.version.outputs.version }}.dmg" \
-            "dist/ClearTree-${{ steps.version.outputs.version }}.zip" \
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" \
+            "dist/ClearTree-$VERSION.dmg" \
+            "dist/ClearTree-$VERSION.zip" \
             dist/SHA256SUMS.txt \
-            --title "Clear Tree ${{ steps.version.outputs.version }}" \
+            --title "Clear Tree $VERSION" \
             --generate-notes \
-            --notes "Unsigned build. On first launch, right-click Clear Tree and choose Open. See the README for why."
+            --notes "Unsigned build. On first launch, right-click Clear Tree and choose Open. See the README for why.
+
+          DMG SHA-256: $DMG_SHA256" \
+            "${flags[@]}"
 
   cask:
     needs: release
+    if: needs.release.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
+    permissions: {}
     env:
       TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
     steps:
@@ -69,12 +100,15 @@ jobs:
 
       - name: Write the cask
         if: steps.gate.outputs.run == 'true'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
         run: |
           mkdir -p Casks
           cat > Casks/clear-tree.rb <<CASK
           cask "clear-tree" do
-            version "${{ needs.release.outputs.version }}"
-            sha256 "${{ needs.release.outputs.sha256 }}"
+            version "$VERSION"
+            sha256 "$SHA256"
 
             url "https://github.com/akshtjain/clear-tree/releases/download/v#{version}/ClearTree-#{version}.dmg"
             name "Clear Tree"
@@ -93,9 +127,11 @@ jobs:
 
       - name: Commit and push
         if: steps.gate.outputs.run == 'true'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/clear-tree.rb
-          git commit -m "clear-tree ${{ needs.release.outputs.version }}"
+          git diff --cached --quiet || git commit -m "clear-tree $VERSION"
           git push
