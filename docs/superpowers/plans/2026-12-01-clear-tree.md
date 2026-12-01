@@ -19,7 +19,7 @@
 - Bundle identifier `io.github.akshtjain.cleartree`; app name "Clear Tree"; CLI name `cleartree`; MIT licence; repository `akshtjain/clear-tree`.
 - Thresholds: "recent" = activity within **48 hours**; "remote state stale" = last fetch older than **7 days**.
 - Never read a worktree's `index` mtime as activity (spec gotcha 1).
-- Delete worktrees with `git worktree remove` then `git worktree prune`, never `rm`; orphan folders go to the Trash.
+- Delete worktrees with `git worktree remove`, never `rm`; `git worktree prune` only for entries whose folder is already gone; orphan folders go to the Trash.
 - Hard blocks with no override anywhere (`--force` included): the main worktree; a worktree containing a running process's current directory.
 - Rescue folder: `~/ClearTree Rescue/<repo name>/<worktree folder name>/`.
 - Copy is plain and calm: no exclamation marks, say what is lost and what is kept.

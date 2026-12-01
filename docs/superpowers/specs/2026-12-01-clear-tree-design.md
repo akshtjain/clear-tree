@@ -191,8 +191,11 @@ listed above.
    Clear Tree reads the current directory of every running process (`lsof
    -d cwd`) and marks worktrees that contain one, naming the process.
 6. **Delete with git, not `rm`.** Removing the folder by hand leaves stale
-   entries in `.git/worktrees`. Clear Tree uses `git worktree remove`, then
-   `git worktree prune`. Orphan folders git doesn't know about go to the
+   entries in `.git/worktrees`. Clear Tree uses `git worktree remove`, which
+   also removes git's own entry for it. It runs `git worktree prune` only
+   when cleaning up an entry whose folder is already gone, and says first
+   that prune also forgets other missing worktrees, including ones on drives
+   that aren't connected. Orphan folders git doesn't know about go to the
    Trash.
 7. **Branches survive.** Removing a worktree keeps its branch, so it can be
    checked out again. The UI says so. Deleting merged branches is a separate,
