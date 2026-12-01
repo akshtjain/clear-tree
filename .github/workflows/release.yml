@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.checksums.outputs.dmg_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Version from tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: scripts/test.sh
+
+      - name: Build app (universal)
+        run: scripts/build-app.sh "${{ steps.version.outputs.version }}"
+
+      - name: Make DMG and zip
+        run: scripts/make-dmg.sh "${{ steps.version.outputs.version }}"
+
+      - name: Checksums
+        id: checksums
+        working-directory: dist
+        run: |
+          shasum -a 256 "ClearTree-${{ steps.version.outputs.version }}.dmg" "ClearTree-${{ steps.version.outputs.version }}.zip" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          echo "dmg_sha256=$(shasum -a 256 "ClearTree-${{ steps.version.outputs.version }}.dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/ClearTree-${{ steps.version.outputs.version }}.dmg" \
+            "dist/ClearTree-${{ steps.version.outputs.version }}.zip" \
+            dist/SHA256SUMS.txt \
+            --title "Clear Tree ${{ steps.version.outputs.version }}" \
+            --generate-notes \
+            --notes "Unsigned build. On first launch, right-click Clear Tree and choose Open. See the README for why."
+
+  cask:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+    steps:
+      - name: Check for tap token
+        id: gate
+        run: |
+          if [ -n "$TAP_TOKEN" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "TAP_TOKEN is not set; skipping the Homebrew cask update."; fi
+
+      - name: Check out the tap
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: akshtjain/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+
+      - name: Write the cask
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir -p Casks
+          cat > Casks/clear-tree.rb <<CASK
+          cask "clear-tree" do
+            version "${{ needs.release.outputs.version }}"
+            sha256 "${{ needs.release.outputs.sha256 }}"
+
+            url "https://github.com/akshtjain/clear-tree/releases/download/v#{version}/ClearTree-#{version}.dmg"
+            name "Clear Tree"
+            desc "Find and delete git worktrees left behind by coding agents"
+            homepage "https://github.com/akshtjain/clear-tree"
+
+            depends_on macos: ">= :sonoma"
+
+            app "Clear Tree.app"
+            binary "#{appdir}/Clear Tree.app/Contents/Resources/cleartree"
+
+            zap trash: "~/Library/Preferences/io.github.akshtjain.cleartree.plist"
+          end
+          CASK
+          cat Casks/clear-tree.rb
+
+      - name: Commit and push
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/clear-tree.rb
+          git commit -m "clear-tree ${{ needs.release.outputs.version }}"
+          git push
