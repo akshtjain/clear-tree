@@ -16,6 +16,8 @@ final class AppModel {
     var lastFreed: Int64?
     /// Rescue folders the last delete copied files into; empty after any other delete or clear.
     var lastRescued: [URL] = []
+    /// The last action moved folders to the Trash, so the space comes back only once it is emptied.
+    var lastMovedToTrash = false
     var lastErrors: [String] = []
     /// A newer release than this build, until the person dismisses it.
     var availableUpdate: AvailableUpdate?
@@ -139,7 +141,8 @@ final class AppModel {
             catch { results.append(.failure(error)) }
         }
         let outcomes = results.compactMap { try? $0.get() }
-        recordFreed(since: before, removedAny: !outcomes.isEmpty, rescued: outcomes.compactMap(\.rescuedTo))
+        recordFreed(since: before, removedAny: !outcomes.isEmpty, rescued: outcomes.compactMap(\.rescuedTo),
+                    movedToTrash: false)
         await scan()
         return results
     }
@@ -152,7 +155,11 @@ final class AppModel {
             do { try await remover.remove(o); results.append(.success(())) }
             catch { results.append(.failure(error)) }
         }
-        recordFreed(since: before, removedAny: results.contains { (try? $0.get()) != nil }, rescued: [])
+        let trashed = zip(orphans, results).contains { orphan, result in
+            orphan.kind != .prunableEntry && (try? result.get()) != nil
+        }
+        recordFreed(since: before, removedAny: results.contains { (try? $0.get()) != nil }, rescued: [],
+                    movedToTrash: trashed)
         await scan()
         return results
     }
@@ -161,19 +168,26 @@ final class AppModel {
         defer { refreshFreeSpace() }
         let before = DiskSpace.freeBytes(for: home)
         try await Caches.clear(cache, force: force)
-        recordFreed(since: before, removedAny: true, rescued: [])
+        let trashed: Bool
+        switch cache.action {
+        case .trashContents, .trashFolder: trashed = true
+        default: trashed = false
+        }
+        recordFreed(since: before, removedAny: true, rescued: [], movedToTrash: trashed)
     }
 
     func dismissFreed() {
         lastFreed = nil
         lastRescued = []
+        lastMovedToTrash = false
     }
 
     /// Every path that frees space reports through here, so the banner never shows
     /// another action's rescue note, and a run that removed nothing shows no banner.
-    private func recordFreed(since before: Int64, removedAny: Bool, rescued: [URL]) {
+    private func recordFreed(since before: Int64, removedAny: Bool, rescued: [URL], movedToTrash: Bool) {
         lastFreed = removedAny ? max(0, DiskSpace.freeBytes(for: home) - before) : nil
         lastRescued = rescued
+        lastMovedToTrash = removedAny && movedToTrash
     }
 }
 

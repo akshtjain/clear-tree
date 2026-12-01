@@ -167,7 +167,9 @@ struct RootView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                     // A tiny delete can measure as nothing; "Freed 0 B" reads like a failure.
-                    Text(freed > 0 ? "Freed \(CLIFormat.bytes(freed))" : "Done")
+                    // Moving to the Trash frees nothing until the Trash is emptied.
+                    Text(model.lastMovedToTrash ? "Moved to the Trash. Empty the Trash to get the space back, and look inside first."
+                         : freed > 0 ? "Freed \(CLIFormat.bytes(freed))" : "Done")
                         .font(.headline)
                     if !model.lastRescued.isEmpty {
                         Text("The files you kept are in ClearTree Rescue in your home folder.")
