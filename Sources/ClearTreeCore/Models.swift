@@ -82,8 +82,9 @@ public enum Reason: Sendable, Hashable, Codable {
             "The branch is pushed but not merged yet"
         case .mergeNotConfirmed:
             "We could not confirm that the branch was merged"
-        case .recentActivity(let date):
-            "Files here changed recently, last on \(date.formatted(date: .abbreviated, time: .shortened))"
+        case .recentActivity:
+            // Activity comes from commits and git's history, not from file edits.
+            "Used in the last two days"
         case .staleRemote(let lastFetch):
             if let lastFetch {
                 "The remote was last fetched on \(lastFetch.formatted(date: .abbreviated, time: .omitted)), so this may be out of date"
