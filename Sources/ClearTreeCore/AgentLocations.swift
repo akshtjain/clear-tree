@@ -4,6 +4,17 @@ public enum AgentLocations {
     /// Folders under the home folder searched for repositories by default.
     public static let defaultRoots: [String] = ["dev", "Developer", "code", "projects", "src", "GitHub"]
 
+    /// Folders under the home folder a walk never enters unless one is itself the
+    /// root: macOS asks for permission to read most of them, and none hold agent worktrees.
+    public static let protectedFolders: [String] = ["Desktop", "Documents", "Downloads", "Pictures",
+                                                    "Movies", "Music", "Library"]
+
+    /// The default roots that exist as folders under `home`. Never the home folder
+    /// itself; agent folders are found separately.
+    public static func existingDefaultRoots(home: URL) -> [URL] {
+        defaultRoots.map { home.appendingPathComponent($0, isDirectory: true) }.filter(Discovery.isDirectory)
+    }
+
     public static func agent(for path: URL, home: URL) -> Agent {
         let parts = components(path)
         if contains(parts, [".claude", "worktrees"]) { return .claudeCode }

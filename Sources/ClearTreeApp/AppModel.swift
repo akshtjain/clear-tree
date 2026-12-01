@@ -47,10 +47,7 @@ final class AppModel {
             roots = saved.map { URL(fileURLWithPath: $0) }
             rootsFromEnvironment = false
         } else {
-            let fm = FileManager.default
-            roots = [home] + AgentLocations.defaultRoots
-                .map { home.appendingPathComponent($0) }
-                .filter { fm.fileExists(atPath: $0.path) }
+            roots = AgentLocations.existingDefaultRoots(home: home)
             rootsFromEnvironment = false
         }
         useGitHub = defaults.object(forKey: "useGitHub") as? Bool ?? true

@@ -28,4 +28,14 @@ import Foundation
         #expect(f.map { $0.1.path } == ["/Users/u/.cursor/worktrees", "/Users/u/.codex/worktrees"])
         #expect(AgentLocations.defaultRoots == ["dev", "Developer", "code", "projects", "src", "GitHub"])
     }
+    @Test func existingDefaultRootsNeverIncludeHome() throws {
+        let fm = FileManager.default
+        let h = fm.temporaryDirectory.appendingPathComponent("cleartree-home-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: h) }
+        try fm.createDirectory(at: h.appendingPathComponent("dev"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: h.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        let roots = AgentLocations.existingDefaultRoots(home: h)
+        #expect(roots.map { $0.lastPathComponent } == ["dev"])
+        #expect(!roots.contains { $0.standardizedFileURL.path == h.standardizedFileURL.path })
+    }
 }

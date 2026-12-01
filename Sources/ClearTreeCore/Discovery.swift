@@ -83,6 +83,8 @@ public struct Discovery: Sendable {
 
     private func findRepos(under root: URL) -> [URL] {
         var repos: [URL] = []
+        let rootKey = Self.key(root)
+        let protected = Set(AgentLocations.protectedFolders.map { Self.key(home.appendingPathComponent($0)) })
         func walk(_ dir: URL, depth: Int) {
             if Self.isDirectory(dir.appendingPathComponent(".git")) {
                 repos.append(dir)
@@ -93,6 +95,8 @@ public struct Discovery: Sendable {
                 let name = child.lastPathComponent
                 if Self.skippedNames.contains(name) { continue }
                 if name.hasPrefix(".") && name != ".claude" { continue }
+                let key = Self.key(child)
+                if protected.contains(key) && key != rootKey { continue }
                 walk(child, depth: depth + 1)
             }
         }

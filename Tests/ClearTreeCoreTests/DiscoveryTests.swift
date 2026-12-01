@@ -182,4 +182,40 @@ import Foundation
         #expect(!on.orphans.isEmpty)
         #expect(!on.worktrees.isEmpty)
     }
+
+    @Test func neverDescendsIntoProtectedHomeFolders() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let fm = FileManager.default
+        for name in ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"] {
+            let repo = home.appendingPathComponent("\(name)/proj")
+            try fm.createDirectory(at: repo, withIntermediateDirectories: true)
+            try await t.git(t.root, ["init", "-b", "main", repo.path])
+        }
+        let dev = home.appendingPathComponent("dev/proj")
+        try fm.createDirectory(at: dev, withIntermediateDirectories: true)
+        try await t.git(t.root, ["init", "-b", "main", dev.path])
+        try t.write("a.txt", in: dev)
+        try await t.git(dev, ["add", "a.txt"])
+        try await t.git(dev, ["commit", "-m", "a"])
+
+        let fromHome = await Discovery(home: home, roots: [home], includeAgentFolders: false).run()
+        #expect(fromHome.repos.map { Discovery.key($0.url) } == [Discovery.key(dev)])
+    }
+
+    @Test func protectedFolderIsScannedWhenItIsTheRoot() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let repo = home.appendingPathComponent("Documents/proj")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try await t.git(t.root, ["init", "-b", "main", repo.path])
+        try t.write("a.txt", in: repo)
+        try await t.git(repo, ["add", "a.txt"])
+        try await t.git(repo, ["commit", "-m", "a"])
+        let docs = home.appendingPathComponent("Documents")
+        let result = await Discovery(home: home, roots: [docs], includeAgentFolders: false).run()
+        #expect(result.repos.map { Discovery.key($0.url) } == [Discovery.key(repo)])
+    }
 }

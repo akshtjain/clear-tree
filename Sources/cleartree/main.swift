@@ -66,15 +66,7 @@ let home = FileManager.default.homeDirectoryForCurrentUser
 
 func roots(explicit: [String], extra: [URL] = []) -> [URL] {
     if !explicit.isEmpty { return explicit.map(resolved) + extra }
-    var result = [home]
-    for name in AgentLocations.defaultRoots {
-        let url = home.appendingPathComponent(name, isDirectory: true)
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            result.append(url)
-        }
-    }
-    return result + extra
+    return AgentLocations.existingDefaultRoots(home: home) + extra
 }
 
 func measure(_ scanner: ClearTreeCore.Scanner, _ report: ScanReport) async -> [String: Int64] {
