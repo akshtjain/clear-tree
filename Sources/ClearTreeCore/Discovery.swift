@@ -69,8 +69,8 @@ public struct Discovery: Sendable {
         }
         for scan in scans {
             let claude = scan.repo.url.appendingPathComponent(".claude/worktrees", isDirectory: true)
-            for dir in Self.subdirectories(of: claude) where !registered.contains(Self.key(dir)) {
-                report(dir, Self.isOnlyBookkeeping(dir) ? .emptyShell : .unregisteredFolder)
+            for dir in Self.subdirectories(of: claude) {
+                if case .orphan(let k) = standing(dir, registered: registered) { report(dir, k) }
             }
         }
         return result
@@ -110,20 +110,40 @@ public struct Discovery: Sendable {
         return out
     }
 
+    /// What we can prove about a folder in an agent location.
+    private enum Standing { case live, orphan(Orphan.Kind) }
+
+    /// A folder is an orphan only when git provably does not know it: it has no
+    /// `.git` at all, or its `.git` file names a gitdir that is gone. Anything
+    /// else (a `.git` directory, a gitdir that exists, an unreadable file) is left alone.
+    private func standing(_ dir: URL, registered: Set<String>) -> Standing {
+        if registered.contains(Self.key(dir)) { return .live }
+        let dotGit = dir.appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDir) else {
+            return .orphan(Self.isOnlyBookkeeping(dir) ? .emptyShell : .unregisteredFolder)
+        }
+        if isDir.boolValue { return .live }
+        guard let gitdir = Self.gitdir(of: dir) else { return .live }
+        return FileManager.default.fileExists(atPath: gitdir.path) ? .live : .orphan(.unregisteredFolder)
+    }
+
+    private static func hasGitEntry(_ dir: URL) -> Bool {
+        FileManager.default.fileExists(atPath: dir.appendingPathComponent(".git").path)
+    }
+
     /// Layouts are `<scan>/<a>` or `<scan>/<a>/<b>`; report what no repository lists.
     private func classifyLeftovers(in scan: URL, registered: Set<String>,
                                    report: (URL, Orphan.Kind) -> Void) {
-        func kind(_ dir: URL) -> Orphan.Kind {
-            Self.isOnlyBookkeeping(dir) ? .emptyShell : .unregisteredFolder
-        }
         for a in Self.subdirectories(of: scan) {
-            if registered.contains(Self.key(a)) { continue }
             let children = Self.subdirectories(of: a)
-            if children.isEmpty || FileManager.default.fileExists(atPath: a.appendingPathComponent(".git").path) {
-                report(a, kind(a))
-                continue
+            let isContainer = !Self.hasGitEntry(a) && !registered.contains(Self.key(a))
+                && children.contains { Self.hasGitEntry($0) || registered.contains(Self.key($0)) }
+            if isContainer {
+                for b in children { if case .orphan(let k) = standing(b, registered: registered) { report(b, k) } }
+            } else if case .orphan(let k) = standing(a, registered: registered) {
+                report(a, k)
             }
-            for b in children where !registered.contains(Self.key(b)) { report(b, kind(b)) }
         }
     }
 
@@ -157,7 +177,7 @@ public struct Discovery: Sendable {
     // MARK: Helpers
 
     /// The main repository a worktree folder belongs to, read from its `.git` file.
-    static func repoNamed(by folder: URL) -> URL? {
+    static func gitdir(of folder: URL) -> URL? {
         let dotGit = folder.appendingPathComponent(".git")
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDir), !isDir.boolValue,
@@ -165,8 +185,12 @@ public struct Discovery: Sendable {
               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") })
         else { return nil }
         let raw = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-        let gitdir = (raw.hasPrefix("/") ? URL(fileURLWithPath: raw)
-                      : folder.appendingPathComponent(raw)).standardizedFileURL
+        return (raw.hasPrefix("/") ? URL(fileURLWithPath: raw)
+                : folder.appendingPathComponent(raw)).standardizedFileURL
+    }
+
+    static func repoNamed(by folder: URL) -> URL? {
+        guard let gitdir = gitdir(of: folder) else { return nil }
         let parts = gitdir.pathComponents
         guard parts.count > 4, parts[parts.count - 2] == "worktrees", parts[parts.count - 3] == ".git"
         else { return nil }

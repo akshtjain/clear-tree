@@ -44,16 +44,20 @@ public struct FactCollector: Sendable {
             changedCount = 1  // could not read status: assume work is there
         }
 
+        // One live read of HEAD feeds every preservation check, so they agree.
+        let sha = await self.git(["rev-parse", "HEAD"], at: wt.path)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
         let remotes = await git.remotes()
         let hasRemote = !remotes.isEmpty
         let defaultBranch = await git.defaultBranch()
         let inDefault: Bool
-        if let defaultBranch { inDefault = await git.isAncestor(wt.head, of: defaultBranch) } else { inDefault = false }
+        if let defaultBranch, let sha { inDefault = await git.isAncestor(sha, of: defaultBranch) } else { inDefault = false }
 
-        let containing = await git.remoteBranchesContaining(wt.head)
+        let containing = sha != nil ? await git.remoteBranchesContaining(sha!) : []
         let pushed = await branchPushed(wt, remotes: remotes)
-        let unpreserved = await unpreservedCount(wt, hasRemote: hasRemote, defaultBranch: defaultBranch)
-        let covered = await coveredByMergedPR(wt, git: git)
+        let unpreserved = await unpreservedCount(wt, sha: sha, hasRemote: hasRemote, defaultBranch: defaultBranch)
+        let covered = await coveredByMergedPR(wt, sha: sha, git: git)
         let activity = await lastActivity(wt, git: git)
         let holder = RunningProcesses.holder(of: wt.path, in: processes)
 
@@ -87,13 +91,14 @@ public struct FactCollector: Sendable {
         return false
     }
 
-    private func unpreservedCount(_ wt: Worktree, hasRemote: Bool, defaultBranch: String?) async -> Int {
+    private func unpreservedCount(_ wt: Worktree, sha: String?, hasRemote: Bool, defaultBranch: String?) async -> Int {
+        guard let sha else { return 1 }
         var localDefault: String?
         if let d = defaultBranch,
            await git(["rev-parse", "--verify", "--quiet", "refs/remotes/\(d)"], at: wt.path) == nil {
             localDefault = d
         }
-        var args = ["rev-list", "--count", "HEAD"]
+        var args = ["rev-list", "--count", sha]
         if hasRemote || localDefault != nil { args.append("--not") }
         if hasRemote { args.append("--remotes") }
         if let localDefault { args.append(localDefault) }
@@ -102,12 +107,12 @@ public struct FactCollector: Sendable {
         return n
     }
 
-    private func coveredByMergedPR(_ wt: Worktree, git: Git) async -> Bool? {
-        guard let branch = wt.branch,
+    private func coveredByMergedPR(_ wt: Worktree, sha head: String?, git: Git) async -> Bool? {
+        guard let head, let branch = wt.branch,
               let shas = await prLookup.mergedHeadSHAs(repo: wt.repo.url, branch: branch) else { return nil }
         for sha in shas {
-            if sha == wt.head { return true }
-            if await git.isAncestor(wt.head, of: sha) { return true }
+            if sha == head { return true }
+            if await git.isAncestor(head, of: sha) { return true }
         }
         return false
     }

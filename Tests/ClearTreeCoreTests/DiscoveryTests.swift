@@ -49,7 +49,7 @@ import Foundation
         let t = try await TestRepo.make()
         defer { t.cleanup() }
         let home = t.root.appendingPathComponent("home")
-        let stray = home.appendingPathComponent(".cursor/worktrees/repo/zz99")
+        let stray = home.appendingPathComponent(".cursor/worktrees/zz99")
         try t.write("notes.txt", in: stray)
         let result = await Discovery(home: home, roots: [t.root]).run()
         let orphan = try #require(result.orphans.first)
@@ -91,5 +91,74 @@ import Foundation
         try await t.git(hidden, ["init", "-b", "main", hidden.path])
         let result = await Discovery(home: t.root.appendingPathComponent("home"), roots: [t.root]).run()
         #expect(result.repos.map { resolved($0.url) } == [resolved(t.main)])
+    }
+
+    @Test func scanFailureDoesNotOrphanLiveWorktree() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let wt = home.appendingPathComponent(".cursor/worktrees/repo/ab12")
+        try FileManager.default.createDirectory(at: wt.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await t.git(t.main, ["worktree", "add", "-b", "c", wt.path])
+        let result = await Discovery(home: home, roots: [t.root], gitPath: "/nonexistent/git").run()
+        #expect(result.orphans.isEmpty)
+    }
+
+    @Test func bareRepoWorktreeIsNotOrphan() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let bare = t.root.appendingPathComponent("bare.git")
+        try await t.git(t.root, ["clone", "--bare", t.main.path, bare.path])
+        let wt = home.appendingPathComponent(".cursor/worktrees/bare/ab12")
+        try FileManager.default.createDirectory(at: wt.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await t.git(bare, ["worktree", "add", "-b", "x", wt.path, "main"])
+        let result = await Discovery(home: home, roots: [t.root]).run()
+        #expect(result.orphans.isEmpty)
+    }
+
+    @Test func independentCloneIsNotOrphan() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let clone = home.appendingPathComponent(".codex/worktrees/ab12/name")
+        try FileManager.default.createDirectory(at: clone.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await t.git(t.root, ["clone", t.origin.path, clone.path])
+        let result = await Discovery(home: home, roots: []).run()
+        #expect(result.orphans.isEmpty)
+    }
+
+    @Test func gitFilePointingNowhereIsOrphan() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let dir = home.appendingPathComponent(".cursor/worktrees/zz99")
+        try t.write(".git", "gitdir: /nonexistent/repo/.git/worktrees/zz99\n", in: dir)
+        let result = await Discovery(home: home, roots: []).run()
+        #expect(result.orphans.map { $0.kind } == [.unregisteredFolder])
+    }
+
+    @Test func halfDeletedFolderIsOneOrphan() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let a = home.appendingPathComponent(".cursor/worktrees/repo")
+        try t.write("x.swift", in: a.appendingPathComponent("src"))
+        try t.write("y.md", in: a.appendingPathComponent("docs"))
+        let result = await Discovery(home: home, roots: []).run()
+        #expect(result.orphans.count == 1)
+        #expect(resolved(try #require(result.orphans.first).path) == resolved(a))
+    }
+
+    @Test func repoFoundTwiceIsListedOnce() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let wt = home.appendingPathComponent(".cursor/worktrees/repo/ab12")
+        try FileManager.default.createDirectory(at: wt.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await t.git(t.main, ["worktree", "add", "-b", "c", wt.path])
+        let result = await Discovery(home: home, roots: [t.root]).run()
+        #expect(result.repos.count == 1)
+        #expect(result.worktrees.count == 2)
     }
 }

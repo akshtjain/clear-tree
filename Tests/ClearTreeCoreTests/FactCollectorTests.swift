@@ -139,4 +139,51 @@ struct FakePRLookup: PullRequestLookup {
         #expect(collected.facts.preciousIgnoredCount == collected.precious.count)
         #expect(collected.untracked == [".gitignore"])
     }
+
+    @Test func commitAfterDiscoveryIsSeenLive() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feat")
+        try await t.git(wt, ["push", "origin", "feat"])
+        let stale = try await worktree(t, path: wt, branch: "feat")
+        try await t.commit(in: wt, file: "late.txt")
+        let facts = await collector().facts(for: stale)
+        #expect(facts.unpreservedCommitCount == 1)
+        #expect(!facts.inDefaultBranch)
+        #expect(VerdictEngine.assess(facts, now: Date()).verdict == .keep)
+    }
+
+    @Test func unreadableHeadIsConservative() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feat")
+        let w = try await worktree(t, path: wt, branch: "feat")
+        try FileManager.default.removeItem(at: wt)
+        let facts = await collector().facts(for: w)
+        #expect(!facts.inDefaultBranch)
+        #expect(facts.unpreservedCommitCount == 1)
+        #expect(facts.coveredByMergedPR == nil)
+        #expect(facts.remoteBranchesContainingHead.isEmpty)
+    }
+
+    @Test func mergedIntoLocalMainWithoutRemoteIsPreserved() async throws {
+        let t = try await TestRepo.make(withRemote: false)
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feat")
+        try await t.commit(in: wt, file: "a.txt")
+        try await t.git(t.main, ["merge", "--ff-only", "feat"])
+        let facts = await collector().facts(for: try await worktree(t, path: wt, branch: "feat"))
+        #expect(facts.unpreservedCommitCount == 0)
+        #expect(facts.inDefaultBranch)
+    }
+
+    @Test func pushedWithoutUpstreamStillCountsAsPushed() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feat")
+        try await t.commit(in: wt, file: "a.txt")
+        try await t.git(wt, ["push", "origin", "feat"])
+        let facts = await collector().facts(for: try await worktree(t, path: wt, branch: "feat"))
+        #expect(facts.branchPushed)
+    }
 }
