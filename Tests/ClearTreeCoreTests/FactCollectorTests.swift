@@ -186,4 +186,19 @@ struct FakePRLookup: PullRequestLookup {
         let facts = await collector().facts(for: try await worktree(t, path: wt, branch: "feat"))
         #expect(facts.branchPushed)
     }
+
+    @Test func statusReadableReportsWhetherGitStatusWorked() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feat")
+        let w = try await worktree(t, path: wt, branch: "feat")
+        #expect(await collector().collect(for: w).statusReadable)
+        let index = try await t.git(wt, ["rev-parse", "--git-path", "index"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let indexURL = index.hasPrefix("/") ? URL(fileURLWithPath: index) : wt.appendingPathComponent(index)
+        try "garbage".write(to: indexURL, atomically: true, encoding: .utf8)
+        let c = await collector().collect(for: w)
+        #expect(!c.statusReadable)
+        #expect(c.facts.changedCount == 1)
+    }
 }

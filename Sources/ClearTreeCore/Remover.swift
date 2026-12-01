@@ -89,14 +89,26 @@ public struct Remover: Sendable {
         if let block = assessment.reasons.first(where: \.isHardBlock) {
             throw RemovalError.hardBlocked(block)
         }
-        if assessment.verdict == .keep && !options.allowOverride {
-            throw RemovalError.needsOverride(assessment.reasons.filter(Self.isKeepReason))
-        }
+        // Without a readable status the file lists are empty, not complete: nothing
+        // would be rescued and --force would delete files nobody was shown.
+        guard fresh.statusReadable else { throw RemovalError.gitFailed("Couldn't read this worktree's status") }
+
+        let keepReasons = assessment.verdict == .keep ? assessment.reasons.filter(Self.isKeepReason) : []
+        if !keepReasons.isEmpty && !options.allowOverride { throw RemovalError.needsOverride(keepReasons) }
         if fresh.facts.isLocked && !options.unlock { throw RemovalError.locked }
 
         let looseFiles = fresh.untracked + fresh.precious
-        if !looseFiles.isEmpty && !options.rescueUntracked && !options.allowOverride {
-            throw RemovalError.needsOverride(assessment.reasons.filter(Self.isLooseFileReason))
+        var looseReasons: [Reason] = []
+        if !fresh.untracked.isEmpty { looseReasons.append(.untrackedFiles(count: fresh.untracked.count)) }
+        if !fresh.precious.isEmpty { looseReasons.append(.preciousIgnoredFiles(count: fresh.precious.count)) }
+        if !looseReasons.isEmpty && !options.rescueUntracked && !options.allowOverride {
+            throw RemovalError.needsOverride(looseReasons)
+        }
+
+        // An override covers only what the person was shown in the report.
+        let overridden = keepReasons + (options.rescueUntracked ? [] : looseReasons)
+        if !overridden.isEmpty && !Self.reportCovers(report, fresh: fresh, reasons: overridden) {
+            throw RemovalError.needsOverride(overridden)
         }
 
         var rescuedTo: URL?
@@ -106,12 +118,20 @@ public struct Remover: Sendable {
 
         // git refuses to remove a worktree with changed or untracked files; force only
         // once those files were rescued or the person overrode this specific item.
+        // Accepted race: a file created between the status read above and this remove
+        // is lost when force is used (without force, git refuses on its own).
         let force = (!looseFiles.isEmpty && (rescuedTo != nil || options.allowOverride))
             || (fresh.facts.changedCount > 0 && options.allowOverride)
 
         try await gitStep {
             if fresh.facts.isLocked { try await git.unlockWorktree(worktree.path) }
-            try await git.removeWorktree(worktree.path, force: force)
+            do {
+                try await git.removeWorktree(worktree.path, force: force)
+            } catch {
+                // Leave it as we found it.
+                if fresh.facts.isLocked { try? await git.lockWorktree(worktree.path) }
+                throw error
+            }
             try await git.prune()
         }
 
@@ -131,7 +151,7 @@ public struct Remover: Sendable {
             throw RemovalError.gitFailed("\(wt.path.path) is not a worktree of \(wt.repo.name) any more")
         }
         let record = records[index]
-        return Worktree(path: record.path, repo: wt.repo, branch: record.branch ?? wt.branch, head: record.head,
+        return Worktree(path: record.path, repo: wt.repo, branch: record.branch, head: record.head,
                         isMain: index == 0 || record.isBare, isLocked: record.isLocked,
                         isPrunable: record.isPrunable, agent: wt.agent)
     }
@@ -143,11 +163,30 @@ public struct Remover: Sendable {
         }
     }
 
-    private static func isLooseFileReason(_ r: Reason) -> Bool {
-        switch r {
-        case .untrackedFiles, .preciousIgnoredFiles: true
-        default: false
+    /// True when every reason was in the report with at least the fresh count, and every
+    /// fresh file path was listed (a list cut at the cap is compared by count only).
+    static func reportCovers(_ report: WorktreeReport, fresh: CollectedFacts, reasons: [Reason]) -> Bool {
+        let seen = report.assessment.reasons
+        func covered(_ r: Reason) -> Bool {
+            seen.contains { s in
+                switch (r, s) {
+                case let (.uncommittedChanges(n), .uncommittedChanges(m)),
+                     let (.unpreservedCommits(n), .unpreservedCommits(m)),
+                     let (.untrackedFiles(n), .untrackedFiles(m)),
+                     let (.preciousIgnoredFiles(n), .preciousIgnoredFiles(m)):
+                    return n <= m
+                default:
+                    return r == s
+                }
+            }
         }
+        func listed(_ paths: [String], in shown: [String]) -> Bool {
+            shown.count >= WorktreeReport.listCap || Set(paths).isSubset(of: shown)
+        }
+        return reasons.allSatisfy(covered)
+            && listed(fresh.changed, in: report.changed)
+            && listed(fresh.untracked, in: report.untracked)
+            && listed(fresh.precious, in: report.precious)
     }
 
     // MARK: Rescue
@@ -213,17 +252,24 @@ public struct Remover: Sendable {
         }
     }
 
-    /// True when `folder` or anything up to `depth` levels below it is named `.git`.
+    /// True when `folder` or anything up to `depth` levels below it is named `.git`, except
+    /// a `.git` file at the root whose gitdir is gone (the same test Discovery uses to
+    /// call a folder an orphan).
     static func containsGitEntry(_ folder: URL, depth: Int) -> Bool {
         let fm = FileManager.default
-        if fm.fileExists(atPath: folder.appendingPathComponent(".git").path) { return true }
+        let rootLink = folder.appendingPathComponent(".git")
+        if fm.fileExists(atPath: rootLink.path) {
+            guard let gitdir = Discovery.gitdir(of: folder),
+                  !fm.fileExists(atPath: gitdir.path) else { return true }
+        }
         // Something that can't be listed can't be shown to be free of repositories.
         var failed = false
         guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [],
                                              errorHandler: { _, _ in failed = true; return false })
         else { return true }
         while let url = enumerator.nextObject() as? URL {
-            if url.lastPathComponent == ".git" { return true }
+            // The root `.git` was judged above; any deeper one is a repository or worktree.
+            if url.lastPathComponent == ".git" && enumerator.level > 1 { return true }
             if enumerator.level >= depth { enumerator.skipDescendants() }
         }
         return failed

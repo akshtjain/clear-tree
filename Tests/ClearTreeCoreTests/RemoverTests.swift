@@ -15,9 +15,9 @@ import Foundation
                               untracked: c.untracked, changed: c.changed, precious: c.precious)
     }
 
-    func remover(home: URL, processes: [ProcessCwd]? = [],
+    func remover(home: URL, processes: [ProcessCwd]? = [], gitPath: String = "git",
                  trash: @escaping @Sendable (URL) throws -> Void = { _ in }) -> Remover {
-        Remover(home: home, prLookup: FakePRLookup(shas: nil),
+        Remover(home: home, gitPath: gitPath, prLookup: FakePRLookup(shas: nil),
                 processProvider: { processes }, trash: trash)
     }
 
@@ -296,5 +296,124 @@ import Foundation
         }
         try await r.remove(Orphan(path: wt, kind: .prunableEntry, agent: .other, repo: Repo(url: t.main)))
         #expect(try await !listed(t, wt))
+    }
+
+    // MARK: Fix round 1
+
+    @Test func unreadableStatusIsRefused() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        let r = try await report(t, path: wt, branch: "feature")
+        let index = try await t.git(wt, ["rev-parse", "--git-path", "index"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let indexURL = index.hasPrefix("/") ? URL(fileURLWithPath: index) : wt.appendingPathComponent(index)
+        try "garbage".write(to: indexURL, atomically: true, encoding: .utf8)
+        try t.write("unlisted.txt", in: wt)
+        await #expect(throws: RemovalError.gitFailed("Couldn't read this worktree's status")) {
+            try await remover(home: try home(t)).remove(r, options: options(rescue: true, override: true))
+        }
+        #expect(exists(wt.appendingPathComponent("unlisted.txt")))
+    }
+
+    @Test func overrideDoesNotCoverANewCommit() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        try t.write("a.txt", "edited\n", in: wt)
+        let r = try await report(t, path: wt, branch: "feature")
+        try await t.commit(in: wt, file: "late.txt")
+        await #expect(throws: RemovalError.needsOverride([.uncommittedChanges(count: 1), .unpreservedCommits(count: 1)])) {
+            try await remover(home: try home(t)).remove(r, options: options(override: true))
+        }
+        #expect(exists(wt))
+    }
+
+    @Test func overrideDoesNotCoverANewUntrackedFile() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        try t.write("scratch.md", in: wt)
+        let r = try await report(t, path: wt, branch: "feature")
+        try t.write("later.md", in: wt)
+        await #expect(throws: RemovalError.needsOverride([.untrackedFiles(count: 2)])) {
+            try await remover(home: try home(t)).remove(r, options: options(override: true))
+        }
+        #expect(exists(wt.appendingPathComponent("later.md")))
+    }
+
+    @Test func overrideDoesNotCoverADifferentChangedFile() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        try t.write("a.txt", "edited\n", in: wt)
+        let r = try await report(t, path: wt, branch: "feature")
+        try await t.git(wt, ["checkout", "--", "a.txt"])
+        try t.write("README.md", "edited\n", in: wt)  // same count, different file
+        await #expect(throws: RemovalError.needsOverride([.uncommittedChanges(count: 1)])) {
+            try await remover(home: try home(t)).remove(r, options: options(override: true))
+        }
+        #expect(exists(wt))
+    }
+
+    @Test func overrideWorksWhenNothingChanged() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        try t.write("scratch.md", in: wt)
+        try t.write("a.txt", "edited\n", in: wt)
+        let r = try await report(t, path: wt, branch: "feature")
+        _ = try await remover(home: try home(t)).remove(r, options: options(override: true))
+        #expect(!exists(wt))
+        #expect(try await !listed(t, wt))
+    }
+
+    @Test func failedRemoveRelocksWorktree() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        try await t.git(t.main, ["worktree", "lock", wt.path])
+        let r = try await report(t, path: wt, branch: "feature")
+        // A git that refuses `worktree remove` and passes everything else through.
+        let fake = t.root.appendingPathComponent("fakegit")
+        try """
+        #!/bin/sh
+        for a in "$@"; do [ "$a" = remove ] && { echo "refused" >&2; exit 1; }; done
+        exec git "$@"
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        await #expect(throws: RemovalError.self) {
+            try await remover(home: try home(t), gitPath: fake.path)
+                .remove(r, options: options(override: true, unlock: true))
+        }
+        let record = try #require(try await Git(repo: t.main).worktreeList().first {
+            Discovery.key($0.path) == Discovery.key(wt)
+        })
+        #expect(record.isLocked)
+    }
+
+    @Test func staleGitlinkFolderIsTrashed() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let folder = t.root.appendingPathComponent("stale")
+        try t.write(".git", "gitdir: \(t.root.path)/gone/.git/worktrees/stale\n", in: folder)
+        try t.write("notes.txt", in: folder)
+        let bin = t.root.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let r = remover(home: try home(t)) { url in
+            try FileManager.default.moveItem(at: url, to: bin.appendingPathComponent(url.lastPathComponent))
+        }
+        try await r.remove(Orphan(path: folder, kind: .unregisteredFolder, agent: .claudeCode, repo: nil))
+        #expect(!exists(folder))
+    }
+
+    @Test func liveGitlinkFolderIsRefused() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await t.addWorktree(name: "wt", branch: "feature")
+        let r = remover(home: try home(t)) { _ in Issue.record("must not trash") }
+        await #expect(throws: RemovalError.notAnOrphan) {
+            try await r.remove(Orphan(path: wt, kind: .unregisteredFolder, agent: .other, repo: nil))
+        }
     }
 }

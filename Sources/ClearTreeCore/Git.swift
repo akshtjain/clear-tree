@@ -206,6 +206,10 @@ public struct Git: Sendable {
         _ = try await runChecked(["worktree", "unlock", path.path])
     }
 
+    public func lockWorktree(_ path: URL) async throws {
+        _ = try await runChecked(["worktree", "lock", path.path])
+    }
+
     public func prune() async throws {
         _ = try await runChecked(["worktree", "prune"])
     }

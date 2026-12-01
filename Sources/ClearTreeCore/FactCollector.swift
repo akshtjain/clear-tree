@@ -7,6 +7,8 @@ public struct CollectedFacts: Sendable, Hashable {
     public var untracked: [String]
     /// Ignored entries that are precious or unknown (never regenerable ones).
     public var precious: [String]
+    /// False when `git status` could not be read; the file lists are then empty, not complete.
+    public var statusReadable: Bool
 }
 
 /// Gathers what the verdict engine judges. When git cannot answer, the value
@@ -35,6 +37,7 @@ public struct FactCollector: Sendable {
         var untracked: [String] = []
         var precious: [String] = []
         var changedCount = 0
+        var statusReadable = true
         if let status = try? await git.status(at: wt.path) {
             changed = status.changed
             untracked = status.untracked
@@ -42,6 +45,7 @@ public struct FactCollector: Sendable {
             changedCount = changed.count
         } else {
             changedCount = 1  // could not read status: assume work is there
+            statusReadable = false
         }
 
         // One live read of HEAD feeds every preservation check, so they agree.
@@ -69,7 +73,8 @@ public struct FactCollector: Sendable {
             unpreservedCommitCount: unpreserved, branchPushed: pushed,
             lastActivity: holder != nil ? now : activity, lastFetch: await git.lastFetchDate(),
             runningProcess: holder.map { ProcessRef(name: $0.name, pid: $0.pid) })
-        return CollectedFacts(facts: facts, changed: changed, untracked: untracked, precious: precious)
+        return CollectedFacts(facts: facts, changed: changed, untracked: untracked, precious: precious,
+                              statusReadable: statusReadable)
     }
 
     // MARK: Pieces

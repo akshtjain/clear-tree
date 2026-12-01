@@ -25,6 +25,28 @@ import Testing
         #expect(r == nil)
     }
 
+    /// A fake lsof that prints `output` and exits 0.
+    func fakeLsof(_ output: String) throws -> (URL, String) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ct-lsof-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("lsof")
+        try "#!/bin/sh\nprintf '\(output)'\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return (dir, script.path)
+    }
+
+    @Test func lsofWithNoProcessesCountsAsUnavailable() async throws {
+        let (dir, path) = try fakeLsof("")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(await RunningProcesses.cwdsIfAvailable(lsofPath: path) == nil)
+    }
+
+    @Test func lsofWithProcessesIsAvailable() async throws {
+        let (dir, path) = try fakeLsof("p12\\nczsh\\nn/tmp\\n")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(await RunningProcesses.cwdsIfAvailable(lsofPath: path)?.count == 1)
+    }
+
     @Test func holdersOfMissingFileIsEmpty() async {
         let r = await RunningProcesses.holders(ofFile: URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString)"))
         #expect(r.isEmpty)

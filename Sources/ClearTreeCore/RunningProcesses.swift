@@ -20,14 +20,16 @@ public enum RunningProcesses {
         await cwdsIfAvailable() ?? []
     }
 
-    /// nil when lsof cannot be run or times out. Exit status 1 with output is normal
-    /// (some processes cannot be read) and still counts as available.
+    /// nil when lsof cannot be run, times out, or lists no process at all (a logged-in
+    /// user always has some, so an empty list means lsof did not really look). Exit
+    /// status 1 with output is normal (some processes cannot be read) and still counts.
     public static func cwdsIfAvailable(lsofPath: String = "/usr/sbin/lsof") async -> [ProcessCwd]? {
         let uid = String(getuid())
         guard let r = try? await Shell.run(
             lsofPath, ["-a", "-d", "cwd", "-F", "pcn", "-u", uid], timeout: .seconds(20))
         else { return nil }
-        return parse(lsofOutput: r.stdout)
+        let cwds = parse(lsofOutput: r.stdout)
+        return cwds.isEmpty ? nil : cwds
     }
 
     /// Processes that have `file` open (used for cache lock files).
