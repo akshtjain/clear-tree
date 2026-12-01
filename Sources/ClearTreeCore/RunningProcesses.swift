@@ -35,7 +35,7 @@ public enum RunningProcesses {
     /// Processes that have `file` open (used for cache lock files).
     public static func holders(ofFile file: URL) async -> [ProcessCwd] {
         guard let r = try? await Shell.run(
-            "lsof", ["-F", "pcn", "--", file.path], timeout: .seconds(20))
+            "/usr/sbin/lsof", ["-F", "pcn", "--", file.path], timeout: .seconds(20))
         else { return [] }
         return parse(lsofOutput: r.stdout)
     }

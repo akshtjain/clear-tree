@@ -1,0 +1,121 @@
+import Foundation
+
+public enum ClearAction: Sendable, Hashable, Codable {
+    case command([String])
+    case trashContents
+    case trashFolder
+    case manual(String)
+    case none
+}
+
+public struct CacheEntry: Sendable, Hashable, Codable {
+    public let id: String
+    public let name: String
+    public let path: URL
+    public let explanation: String
+    public let action: ClearAction
+    public let lockFile: URL?
+    public let doNotTouch: Bool
+
+    public init(id: String, name: String, path: URL, explanation: String,
+                action: ClearAction, lockFile: URL? = nil, doNotTouch: Bool = false) {
+        self.id = id
+        self.name = name
+        self.path = path
+        self.explanation = explanation
+        self.action = action
+        self.lockFile = lockFile
+        self.doNotTouch = doNotTouch
+    }
+}
+
+/// Programs hold the cache lock; name them instead of waiting on it.
+public struct CacheLocked: Error { public let holders: [ProcessCwd] }
+public struct CacheClearFailed: Error { public let stderr: String }
+public struct CacheToolMissing: Error { public let name: String }
+public struct CacheNotClearable: Error { public let id: String }
+
+public enum Caches {
+    public static func catalogue(home: URL) -> [CacheEntry] {
+        func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
+        let all: [CacheEntry] = [
+            CacheEntry(id: "uv", name: "uv", path: at(".cache/uv"),
+                       explanation: "Python packages uv downloaded. Clearing it means they download again the next time a project needs them.",
+                       action: .command(["uv", "cache", "clean"]), lockFile: at(".cache/uv/.lock")),
+            CacheEntry(id: "npm", name: "npm", path: at(".npm"),
+                       explanation: "Packages npm downloaded. Clearing it means they download again the next time an install needs them.",
+                       action: .command(["npm", "cache", "clean", "--force"])),
+            CacheEntry(id: "pnpm", name: "pnpm", path: at("Library/pnpm/store"),
+                       explanation: "Packages pnpm keeps for all your projects. Pruning removes the ones no project uses, and those download again if a project needs them.",
+                       action: .command(["pnpm", "store", "prune"])),
+            CacheEntry(id: "homebrew", name: "Homebrew", path: at("Library/Caches/Homebrew"),
+                       explanation: "Downloads and old versions Homebrew keeps. Clearing it means they download again if you reinstall or roll back.",
+                       action: .command(["brew", "cleanup", "-s"])),
+            CacheEntry(id: "pip", name: "pip", path: at("Library/Caches/pip"),
+                       explanation: "Python packages pip downloaded. Clearing it means they download again the next time an install needs them.",
+                       action: .command(["pip", "cache", "purge"])),
+            CacheEntry(id: "xcode-derived", name: "Xcode build files", path: at("Library/Developer/Xcode/DerivedData"),
+                       explanation: "Build results Xcode keeps for your projects. Clearing it means the next build of each project takes longer.",
+                       action: .trashContents),
+            CacheEntry(id: "puppeteer", name: "Puppeteer browsers", path: at(".cache/puppeteer"),
+                       explanation: "Browsers Puppeteer downloaded for testing. Clearing it means a browser downloads again the next time a script needs one.",
+                       action: .trashFolder),
+            CacheEntry(id: "huggingface", name: "Hugging Face models", path: at(".cache/huggingface"),
+                       explanation: "Models and datasets downloaded from Hugging Face. Clearing it by hand is up to you, since they can be large to download again.",
+                       action: .manual("Delete the models you no longer need from ~/.cache/huggingface.")),
+            CacheEntry(id: "whisper", name: "Whisper models", path: at(".cache/whisper"),
+                       explanation: "Speech models Whisper downloaded. Clearing it means a model downloads again the next time you transcribe.",
+                       action: .trashFolder),
+            CacheEntry(id: "docker", name: "Docker", path: at("Library/Containers/com.docker.docker"),
+                       explanation: "Images, containers and build layers Docker keeps. Clearing it with the command below means images download or build again when needed.",
+                       action: .manual("docker system prune -a (add --volumes only if you don't need local database data)")),
+            CacheEntry(id: "claude-vm", name: "Claude desktop app", path: at("Library/Application Support/Claude/vm_bundles"),
+                       explanation: "Used by the Claude desktop app; it downloads it again if removed.",
+                       action: .none, doNotTouch: true),
+            CacheEntry(id: "cursor-state", name: "Cursor", path: at("Library/Application Support/Cursor/User/globalStorage"),
+                       explanation: "Holds Cursor's chat history.",
+                       action: .none, doNotTouch: true),
+        ]
+        return all.filter { FileManager.default.fileExists(atPath: $0.path.path) }
+    }
+
+    /// The command to run; `--force` is only meaningful to uv.
+    static func commandLine(for entry: CacheEntry, force: Bool) -> [String]? {
+        guard case .command(let cmd) = entry.action else { return nil }
+        return force && entry.id == "uv" ? cmd + ["--force"] : cmd
+    }
+
+    public static func clear(
+        _ entry: CacheEntry,
+        force: Bool,
+        holders: @Sendable (URL) async -> [ProcessCwd] = { await RunningProcesses.holders(ofFile: $0) },
+        trash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) async throws {
+        if entry.doNotTouch { throw CacheNotClearable(id: entry.id) }
+        if !force, let lock = entry.lockFile {
+            let held = await holders(lock)
+            if !held.isEmpty { throw CacheLocked(holders: held) }
+        }
+        switch entry.action {
+        case .command:
+            guard let cmd = commandLine(for: entry, force: force), let tool = cmd.first else {
+                throw CacheNotClearable(id: entry.id)
+            }
+            let result: ShellResult
+            do {
+                result = try await Shell.run(tool, Array(cmd.dropFirst()), timeout: .seconds(600))
+            } catch ShellError.executableNotFound {
+                throw CacheToolMissing(name: tool)
+            }
+            if result.status != 0 { throw CacheClearFailed(stderr: result.stderr) }
+        case .trashContents:
+            let children = try FileManager.default.contentsOfDirectory(
+                at: entry.path, includingPropertiesForKeys: nil)
+            for child in children { try trash(child) }
+        case .trashFolder:
+            try trash(entry.path)
+        case .manual, .none:
+            throw CacheNotClearable(id: entry.id)
+        }
+    }
+}
