@@ -23,27 +23,33 @@ public enum VerdictEngine {
         var review: [Reason] = []
         if f.untrackedCount > 0 { review.append(.untrackedFiles(count: f.untrackedCount)) }
         if f.preciousIgnoredCount > 0 { review.append(.preciousIgnoredFiles(count: f.preciousIgnoredCount)) }
-        if f.branchPushed && !f.inDefaultBranch && f.coveredByMergedPR != true {
+        let onRemote = f.branchPushed || !f.remoteBranchesContainingHead.isEmpty
+        if onRemote && !f.inDefaultBranch && f.coveredByMergedPR != true {
             review.append(f.coveredByMergedPR == nil ? .mergeNotConfirmed : .pushedNotMerged)
         }
         if let last = f.lastActivity, now.timeIntervalSince(last) < recentWindow {
             review.append(.recentActivity(last))
         }
         if f.hasRemote {
-            if f.lastFetch == nil || now.timeIntervalSince(f.lastFetch!) > staleWindow {
-                review.append(.staleRemote(lastFetch: f.lastFetch))
+            if let fetched = f.lastFetch {
+                if now.timeIntervalSince(fetched) > staleWindow { review.append(.staleRemote(lastFetch: fetched)) }
+            } else {
+                review.append(.staleRemote(lastFetch: nil))
             }
         } else {
             review.append(.noRemote)
         }
 
-        if !keep.isEmpty { return Assessment(verdict: .keep, reasons: keep + review) }
-        if !review.isEmpty { return Assessment(verdict: .review, reasons: review) }
-
         var positive: [Reason] = []
         if f.inDefaultBranch { positive.append(.mergedIntoDefault(branch: f.defaultBranch ?? "main")) }
         if f.coveredByMergedPR == true { positive.append(.mergedPullRequest) }
         if let first = f.remoteBranchesContainingHead.first { positive.append(.onRemoteBranch(first)) }
-        return Assessment(verdict: .safe, reasons: positive)
+
+        // Safe needs proof the work is merged; a remote branch alone is not proof.
+        let proven = f.inDefaultBranch || f.coveredByMergedPR == true
+        if keep.isEmpty && review.isEmpty && !proven { review.append(.preservationUnconfirmed) }
+
+        let verdict: Verdict = !keep.isEmpty ? .keep : (!review.isEmpty ? .review : .safe)
+        return Assessment(verdict: verdict, reasons: keep + review + positive)
     }
 }

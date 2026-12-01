@@ -53,6 +53,7 @@ public enum Reason: Sendable, Hashable, Codable {
     case mergedIntoDefault(branch: String)
     case mergedPullRequest
     case onRemoteBranch(String)
+    case preservationUnconfirmed
 
     public var isHardBlock: Bool {
         switch self {
@@ -97,6 +98,8 @@ public enum Reason: Sendable, Hashable, Codable {
             "Its pull request was merged"
         case .onRemoteBranch(let name):
             "All commits are on the remote branch \(name)"
+        case .preservationUnconfirmed:
+            "Clear Tree couldn't confirm this work exists anywhere else"
         }
     }
 }

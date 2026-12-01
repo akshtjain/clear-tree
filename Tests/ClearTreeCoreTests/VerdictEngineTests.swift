@@ -40,12 +40,51 @@ private func assess(_ edit: (inout WorktreeFacts) -> Void = { _ in }) -> Assessm
 
 @Test func remoteBranchPreservesAndIsListed() {
     let a = assess { $0.inDefaultBranch = false; $0.remoteBranchesContainingHead = ["origin/feat"]; $0.unpreservedCommitCount = 2 }
+    #expect(a.verdict == .review)
+    #expect(a.reasons == [.mergeNotConfirmed, .onRemoteBranch("origin/feat")])
+}
+
+@Test func remoteOnlyWithGhUnavailableIsMergeNotConfirmed() {
+    let a = assess { $0.inDefaultBranch = false; $0.remoteBranchesContainingHead = ["origin/feat"]; $0.coveredByMergedPR = nil }
+    #expect(a.verdict == .review)
+    #expect(a.reasons.contains(.mergeNotConfirmed))
+}
+
+@Test func nothingProvesPreservationIsReview() {
+    let a = assess { $0.inDefaultBranch = false; $0.coveredByMergedPR = nil }
+    #expect(a.verdict == .review)
+    #expect(a.reasons == [.preservationUnconfirmed])
+    let b = assess { $0.inDefaultBranch = false; $0.coveredByMergedPR = false }
+    #expect(b.verdict == .review)
+    #expect(b.reasons == [.preservationUnconfirmed])
+}
+
+@Test func pushedAndMergedPRIsSafe() {
+    let a = assess { $0.inDefaultBranch = false; $0.branchPushed = true; $0.coveredByMergedPR = true
+        $0.remoteBranchesContainingHead = ["origin/feat"] }
     #expect(a.verdict == .safe)
-    #expect(a.reasons == [.onRemoteBranch("origin/feat")])
+    #expect(a.reasons == [.mergedPullRequest, .onRemoteBranch("origin/feat")])
+}
+
+@Test func positiveReasonsListedForReviewToo() {
+    let a = assess { $0.lastActivity = hours(1) }
+    #expect(a.verdict == .review)
+    #expect(a.reasons.contains(.recentActivity(hours(1))))
+    #expect(a.reasons.contains(.mergedIntoDefault(branch: "origin/main")))
+}
+
+@Test func exactlyFortyEightHoursIsNotRecent() {
+    #expect(assess { $0.lastActivity = hours(48) }.verdict == .safe)
+}
+
+@Test func exactlySevenDaysIsNotStale() {
+    #expect(assess { $0.lastFetch = hours(7 * 24) }.verdict == .safe)
 }
 
 @Test func uncommittedIsKeep() {
-    #expect(assess { $0.changedCount = 2 }.verdict == .keep)
+    let a = assess { $0.changedCount = 2 }
+    #expect(a.verdict == .keep)
+    #expect(a.reasons.contains(.uncommittedChanges(count: 2)))
 }
 
 @Test func lockedIsKeep() {
@@ -68,7 +107,9 @@ private func assess(_ edit: (inout WorktreeFacts) -> Void = { _ in }) -> Assessm
 }
 
 @Test func untrackedIsReview() {
-    #expect(assess { $0.untrackedCount = 1 }.verdict == .review)
+    let a = assess { $0.untrackedCount = 1 }
+    #expect(a.verdict == .review)
+    #expect(a.reasons.contains(.untrackedFiles(count: 1)))
 }
 
 @Test func preciousIgnoredIsReview() {
@@ -114,13 +155,13 @@ private func assess(_ edit: (inout WorktreeFacts) -> Void = { _ in }) -> Assessm
 @Test func noRemoteIsReview() {
     let a = assess { $0.hasRemote = false; $0.lastFetch = nil }
     #expect(a.verdict == .review)
-    #expect(a.reasons == [.noRemote])
+    #expect(a.reasons == [.noRemote, .mergedIntoDefault(branch: "origin/main")])
 }
 
 @Test func keepWinsOverReview() {
     let a = assess { $0.changedCount = 1; $0.untrackedCount = 2 }
     #expect(a.verdict == .keep)
-    #expect(a.reasons == [.uncommittedChanges(count: 1), .untrackedFiles(count: 2)])
+    #expect(a.reasons == [.uncommittedChanges(count: 1), .untrackedFiles(count: 2), .mergedIntoDefault(branch: "origin/main")])
 }
 
 @Test func safeDefaultsBranchNameToMain() {
