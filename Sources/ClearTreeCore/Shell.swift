@@ -27,11 +27,25 @@ private final class ProcessBox: @unchecked Sendable {
         return _timedOut
     }
 
+    /// Marks a timeout only if the process is still running, so a command that
+    /// exits just as the timer fires is never reported as timed out.
     func terminateForTimeout() {
         lock.lock()
-        _timedOut = true
+        if process.isRunning {
+            _timedOut = true
+            process.terminate()
+        }
         lock.unlock()
+    }
+
+    func terminate() {
+        lock.lock(); defer { lock.unlock() }
         if process.isRunning { process.terminate() }
+    }
+
+    func kill() {
+        lock.lock(); defer { lock.unlock() }
+        if process.isRunning { Foundation.kill(process.processIdentifier, SIGKILL) }
     }
 }
 
@@ -68,6 +82,7 @@ public enum Shell {
         if let cwd { process.currentDirectoryURL = cwd }
         var env = ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GIT_OPTIONAL_LOCKS"] = "0"
         let dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
         env["PATH"] = (dirs + extraSearchDirs.filter { !dirs.contains($0) }).joined(separator: ":")
         process.environment = env
@@ -78,31 +93,39 @@ public enum Shell {
         process.standardError = errPipe
         process.standardInput = FileHandle.nullDevice
 
-        let exited: AsyncStream<Void> = AsyncStream { continuation in
-            process.terminationHandler = { _ in
-                continuation.yield()
-                continuation.finish()
-            }
-        }
-
-        do {
-            try process.run()
-        } catch {
-            throw ShellError.executableNotFound(executable)
-        }
-
         // Read both pipes concurrently so a full pipe buffer can never block the child.
         let outTask = Task.detached { outPipe.fileHandleForReading.readDataToEndOfFile() }
         let errTask = Task.detached { errPipe.fileHandleForReading.readDataToEndOfFile() }
         let timer = Task {
             try await Task.sleep(for: timeout)
             box.terminateForTimeout()
+            try await Task.sleep(for: .seconds(2))
+            box.kill()
         }
 
-        for await _ in exited { break }
+        // The exit signal comes from the termination handler (not an AsyncStream,
+        // which would return early on cancellation); terminationStatus is only read after it.
+        let launchFailed: Bool = await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                process.terminationHandler = { _ in cont.resume(returning: false) }
+                do { try process.run() } catch {
+                    process.terminationHandler = nil
+                    cont.resume(returning: true)
+                }
+            }
+        } onCancel: {
+            box.terminate()
+        }
         timer.cancel()
+        if launchFailed {
+            try? outPipe.fileHandleForWriting.close()
+            try? errPipe.fileHandleForWriting.close()
+            _ = await outTask.value; _ = await errTask.value
+            throw ShellError.executableNotFound(executable)
+        }
         let outData = await outTask.value
         let errData = await errTask.value
+        if Task.isCancelled { throw CancellationError() }
 
         if box.timedOut {
             throw ShellError.timedOut("\(executable) \(args.joined(separator: " "))")

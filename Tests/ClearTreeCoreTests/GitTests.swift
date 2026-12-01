@@ -89,9 +89,38 @@ import Testing
 }
 
 @Test func shellTimesOut() async {
+    let start = ContinuousClock.now
     await #expect(throws: ShellError.self) {
-        try await Shell.run("sleep", ["5"], timeout: .milliseconds(200))
+        do { _ = try await Shell.run("sleep", ["5"], timeout: .milliseconds(200)) }
+        catch let e as ShellError {
+            guard case .timedOut = e else { Issue.record("wrong error \(e)"); throw e }
+            throw e
+        }
     }
+    #expect(ContinuousClock.now - start < .seconds(3))
+}
+
+@Test func lockedWorktreeParsesIsLocked() async throws {
+    let t = try await TestRepo.make(); defer { t.cleanup() }
+    let wt = try await t.addWorktree(name: "lk", branch: "lk")
+    try await t.git(t.main, ["worktree", "lock", "--reason", "x", wt.path])
+    let rec = try #require(try await Git(repo: t.main).worktreeList().first { $0.path.path == wt.path })
+    #expect(rec.isLocked)
+}
+
+@Test func prunableWorktreeParsesIsPrunable() async throws {
+    let t = try await TestRepo.make(); defer { t.cleanup() }
+    let wt = try await t.addWorktree(name: "pr", branch: "pr")
+    try FileManager.default.removeItem(at: wt)
+    let rec = try #require(try await Git(repo: t.main).worktreeList().first { $0.path.path == wt.path })
+    #expect(rec.isPrunable)
+}
+
+@Test func renamedTrackedFileCountsAsOneChange() async throws {
+    let t = try await TestRepo.make(); defer { t.cleanup() }
+    try await t.git(t.main, ["mv", "README.md", "RENAMED.md"])
+    let s = try await Git(repo: t.main).status(at: t.main)
+    #expect(s.changed.count == 1)
 }
 
 @Test func shellHandlesLargeOutput() async throws {

@@ -111,7 +111,7 @@ public struct Git: Sendable {
 
     public func status(at dir: URL) async throws -> StatusCounts {
         let out = try await runChecked(
-            ["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"], at: dir)
+            ["-c", "diff.ignoreSubmodules=none", "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"], at: dir)
         var counts = StatusCounts()
         let fields = out.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var i = 0
