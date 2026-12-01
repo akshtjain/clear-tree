@@ -51,8 +51,6 @@ public struct Remover: Sendable {
     public static let rescueFolderName = "ClearTree Rescue"
     static let hasSubmodules = "This worktree has submodules. Clear Tree leaves it for you to remove by hand so no submodule work is lost."
     static let gitTookTooLong = "git took too long to remove this worktree. Nothing else was changed; check it in Finder."
-    /// How deep below an orphan folder to look for a `.git` entry.
-    static let orphanGitSearchDepth = 3
 
     public let home: URL
     public let gitPath: String
@@ -250,7 +248,7 @@ public struct Remover: Sendable {
     public func remove(_ orphan: Orphan) async throws {
         switch orphan.kind {
         case .unregisteredFolder, .emptyShell:
-            if Self.containsGitEntry(orphan.path, depth: Self.orphanGitSearchDepth) {
+            if Discovery.holdsRepository(orphan.path) {
                 throw RemovalError.notAnOrphan
             }
             guard let processes = await processProvider() else { throw RemovalError.cannotCheckProcesses }
@@ -263,29 +261,6 @@ public struct Remover: Sendable {
             let git = Git(repo: repo.url, gitPath: gitPath, slowCommandTimeout: gitTimeout)
             try await gitStep { try await git.prune() }
         }
-    }
-
-    /// True when `folder` or anything up to `depth` levels below it is named `.git`, except
-    /// a `.git` file at the root whose gitdir is gone (the same test Discovery uses to
-    /// call a folder an orphan).
-    static func containsGitEntry(_ folder: URL, depth: Int) -> Bool {
-        let fm = FileManager.default
-        let rootLink = folder.appendingPathComponent(".git")
-        if fm.fileExists(atPath: rootLink.path) {
-            guard let gitdir = Discovery.gitdir(of: folder),
-                  !fm.fileExists(atPath: gitdir.path) else { return true }
-        }
-        // Something that can't be listed can't be shown to be free of repositories.
-        var failed = false
-        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [],
-                                             errorHandler: { _, _ in failed = true; return false })
-        else { return true }
-        while let url = enumerator.nextObject() as? URL {
-            // The root `.git` was judged above; any deeper one is a repository or worktree.
-            if url.lastPathComponent == ".git" && enumerator.level > 1 { return true }
-            if enumerator.level >= depth { enumerator.skipDescendants() }
-        }
-        return failed
     }
 
     // MARK: Helpers

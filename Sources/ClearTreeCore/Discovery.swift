@@ -121,10 +121,12 @@ public struct Discovery: Sendable {
     private enum Standing { case live, orphan(Orphan.Kind) }
 
     /// A folder is an orphan only when git provably does not know it: it has no
-    /// `.git` at all, or its `.git` file names a gitdir that is gone. Anything
-    /// else (a `.git` directory, a gitdir that exists, an unreadable file) is left alone.
+    /// `.git` at all, or its `.git` file names a gitdir that is gone, and nothing
+    /// below it is a repository. Anything else (a `.git` directory, a gitdir that
+    /// exists, an unreadable file, a nested repository) is left alone.
     private func standing(_ dir: URL, registered: Set<String>) -> Standing {
         if registered.contains(Self.key(dir)) { return .live }
+        if Self.holdsRepository(dir) { return .live }
         let dotGit = dir.appendingPathComponent(".git")
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDir) else {
@@ -133,6 +135,38 @@ public struct Discovery: Sendable {
         if isDir.boolValue { return .live }
         guard let gitdir = Self.gitdir(of: dir) else { return .live }
         return FileManager.default.fileExists(atPath: gitdir.path) ? .live : .orphan(.unregisteredFolder)
+    }
+
+    /// How deep below a leftover folder to look for a `.git` entry.
+    static let orphanGitSearchDepth = 3
+
+    /// True when the folder holds a repository or worktree at its root or up to three
+    /// levels down. Discovery never lists such a folder, and the Remover never trashes one.
+    static func holdsRepository(_ folder: URL) -> Bool {
+        containsGitEntry(folder, depth: orphanGitSearchDepth)
+    }
+
+    /// True when `folder` or anything up to `depth` levels below it is named `.git`, except
+    /// a `.git` file at the root whose gitdir is gone (the same test Discovery uses to
+    /// call a folder an orphan).
+    static func containsGitEntry(_ folder: URL, depth: Int) -> Bool {
+        let fm = FileManager.default
+        let rootLink = folder.appendingPathComponent(".git")
+        if fm.fileExists(atPath: rootLink.path) {
+            guard let gitdir = Discovery.gitdir(of: folder),
+                  !fm.fileExists(atPath: gitdir.path) else { return true }
+        }
+        // Something that can't be listed can't be shown to be free of repositories.
+        var failed = false
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [],
+                                             errorHandler: { _, _ in failed = true; return false })
+        else { return true }
+        while let url = enumerator.nextObject() as? URL {
+            // The root `.git` was judged above; any deeper one is a repository or worktree.
+            if url.lastPathComponent == ".git" && enumerator.level > 1 { return true }
+            if enumerator.level >= depth { enumerator.skipDescendants() }
+        }
+        return failed
     }
 
     private static func hasGitEntry(_ dir: URL) -> Bool {

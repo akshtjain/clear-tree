@@ -218,4 +218,16 @@ import Foundation
         let result = await Discovery(home: home, roots: [docs], includeAgentFolders: false).run()
         #expect(result.repos.map { Discovery.key($0.url) } == [Discovery.key(repo)])
     }
+
+    @Test func folderHoldingANestedRepositoryIsNotAnOrphan() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let home = t.root.appendingPathComponent("home")
+        let stray = home.appendingPathComponent(".cursor/worktrees/zz99")
+        let nested = stray.appendingPathComponent("vendor/lib")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try await t.git(t.root, ["init", "-b", "main", nested.path])
+        let result = await Discovery(home: home, roots: [t.root]).run()
+        #expect(!result.orphans.contains { Discovery.key($0.path) == Discovery.key(stray) })
+    }
 }
