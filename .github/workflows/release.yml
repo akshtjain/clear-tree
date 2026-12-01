@@ -34,12 +34,19 @@ jobs:
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+      - name: Check the tag matches ClearTreeVersion
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CLEARTREE_ALLOW_VERSION_MISMATCH: "0"
+        run: scripts/check-version.sh "$VERSION"
+
       - name: Test
         run: scripts/test.sh
 
       - name: Build app (universal)
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CLEARTREE_ALLOW_VERSION_MISMATCH: "0"
         run: scripts/build-app.sh "$VERSION"
 
       - name: Make DMG and zip

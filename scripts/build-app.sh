@@ -6,6 +6,7 @@ set -euo pipefail
 VERSION="${1:?usage: scripts/build-app.sh VERSION}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "error: VERSION must look like 1.2.3 or 1.2.3-beta.1, got: $VERSION" >&2; exit 2; }
 cd "$(dirname "$0")/.."
+scripts/check-version.sh "$VERSION"
 
 APP="dist/Clear Tree.app"
 STAGE="dist/.build-stage"
