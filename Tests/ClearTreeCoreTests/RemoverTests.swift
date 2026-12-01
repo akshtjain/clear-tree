@@ -62,6 +62,19 @@ import Foundation
         #expect(outcome.rescuedTo == nil)
     }
 
+    @Test func removingAWorktreeLeavesOtherMissingEntriesAlone() async throws {
+        let t = try await TestRepo.make()
+        defer { t.cleanup() }
+        let wt = try await mergedWorktree(t)
+        // Another worktree whose folder is missing, for example on a drive that isn't connected.
+        let away = try await t.addWorktree(name: "away", branch: "away")
+        try FileManager.default.removeItem(at: away)
+        let r = try await report(t, path: wt, branch: "feature")
+        _ = try await remover(home: try home(t)).remove(r, options: options())
+        #expect(try await !listed(t, wt))
+        #expect(try await listed(t, away))
+    }
+
     @Test func refusesMainWorktree() async throws {
         let t = try await TestRepo.make()
         defer { t.cleanup() }

@@ -139,7 +139,8 @@ public struct Remover: Sendable {
                 if fresh.facts.isLocked { try? await git.lockWorktree(worktree.path) }
                 throw error
             }
-            try await git.prune()
+            // No prune here: `worktree remove` drops its own entry, and a prune would
+            // also forget other worktrees whose folders are only missing for now.
         }
 
         var branchDeleted = false

@@ -201,9 +201,6 @@ struct DeleteSheet: View {
                  ? "Branches already merged are deleted. Other branches are kept, so you can check them out again."
                  : "Branches are kept, so you can check them out again.")
             Toggle("Also delete branches already merged", isOn: $deleteMergedBranches)
-            Text("Clear Tree also tidies git's list of worktrees (git worktree prune).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

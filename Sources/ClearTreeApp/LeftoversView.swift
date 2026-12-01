@@ -137,10 +137,14 @@ struct LeftoversView: View {
     }
 
     private var dialogMessage: String {
+        let pruneNote = "Pruning also forgets other worktrees whose folders are missing, including ones on drives that aren't connected."
         if pending.allSatisfy({ $0.kind == .prunableEntry }) {
-            return "The folder is already gone. This only removes git's record of it (git worktree prune)."
+            return "The folder is already gone. This only removes git's record of it (git worktree prune). " + pruneNote
         }
-        return "Folders go to the Trash, so you can still get them back. Entries whose folder is gone are removed from git's list."
+        if pending.contains(where: { $0.kind == .prunableEntry }) {
+            return "Folders go to the Trash, so you can still get them back. Entries whose folder is gone are removed from git's list. " + pruneNote
+        }
+        return "Folders go to the Trash, so you can still get them back."
     }
 
     private func measure() async {
